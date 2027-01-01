@@ -7,10 +7,13 @@
 //                   the file is not changed. A name the file does not have ends the run with status 2.
 //   --no-cheats     no cheat runs, not even the ones the file marks on.
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 
+#include "cheats/black_2d_cheat.h"
 #include "cheats/cheat_engine.h"
 #include "code_patch/code_patch.h"
+#include "mh4n/cpu.h"
 #include "mh4n/log.h"
 #include "mh4n/options.h"
 #include "mh4n/registry.h"
@@ -90,8 +93,24 @@ void StartCheats(Runtime& rt) {
         hid = hid::GetShared(manager->Context());
     }
     auto target = std::make_shared<RuntimeTarget>(rt.Memory(), std::move(hid));
+    // The Redmi 9A's verified workaround uses the existing Gateway interpreter.
+    // Keep it separate from the player's file, including an explicit --cheats file.
+    // No game code or GPU shader is modified, only six guarded UI data words.
+    std::shared_ptr<GatewayCheat> black_2d;
+#if defined(__ANDROID__) && defined(__arm__)
+    const CodeLibrary* library = rt.GetCodeHost().Library();
+    const char* black_2d_env = std::getenv("MH4N_BLACK_2D_CHEAT");
+    if (!options.Has("--no-cheats") && !(black_2d_env && *black_2d_env == '0') && image && library &&
+        Black2dCheatApplies(code_patch::ModId(image->program_id), library->GameVersion(), true)) {
+        black_2d = std::make_shared<GatewayCheat>("ARM32 black 2D compatibility", kBlack2dCheatCode, "");
+        MH4N_LOG(Info, kLog, "ARM32 black 2D compatibility cheat active (USA 1.3.0, six guarded UI templates)");
+    }
+#endif
     // (the app's settings may turn one on later: the frame callback is always there, and cheap with none on)
-    rt.OnFrame([engine, target](u32, u64) { engine->Run(*target); });
+    rt.OnFrame([engine, target, black_2d](u32, u64) {
+        engine->Run(*target);
+        if (black_2d) black_2d->Execute(*target);
+    });
     rt.Own(target);
     SetCurrent(engine);
     rt.OnFinish([] { SetCurrent(nullptr); });

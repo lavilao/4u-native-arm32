@@ -23,6 +23,15 @@ jobs:
       ANDROID_ABI: armeabi-v7a
     steps:
       - uses: actions/checkout@v4
+
+      - name: The black 2D compatibility cheat's guarded writes
+        run: |
+          g++ -std=c++20 -O0 -I mh4n/native/include -I mh4n/native/src \
+            scripts/tests/black_2d_cheat_test.cpp \
+            mh4n/native/src/cheats/gateway_cheat.cpp mh4n/native/src/common/utf8.cpp \
+            -o /tmp/black-2d-cheat-test
+          /tmp/black-2d-cheat-test
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

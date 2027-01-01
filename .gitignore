@@ -38,3 +38,6 @@ __pycache__/
 *.pyc
 *.apk
 *.log
+
+# Local device investigation: logs, settings and extracted game data; never publish.
+/debug/texture-20270101/

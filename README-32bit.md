@@ -54,6 +54,11 @@ is the host's side:
 
 ## Limits
 
+For the Redmi 9A's black menus and 2D sprites, see the
+[device findings and visually confirmed temporary probe](docs/debugging/black-2d-arm32.md).
+The same conditional cheat is now built into the ARM32 app for USA 1.3.0 and runs automatically,
+without a separate cheat file or changes to the renderer. The underlying cause is still under investigation.
+
 A 32-bit phone is a slow one: the first on-phone build of the game's code library takes what its
 eight little cores give, and the work folder's ~800 MB is what it is. The 4 GiB flat reservation
 of the arm64 build would not fit in a 32-bit address space — hence the 1 GiB one — but no 3DS
