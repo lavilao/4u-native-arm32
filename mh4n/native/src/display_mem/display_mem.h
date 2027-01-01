@@ -125,6 +125,7 @@ private:
         std::shared_ptr<std::vector<u8>> storage;  // image.pixels, writable
     };
     LastScreen last_screen_[2];
+    std::optional<present::ScreenImage> last_complete_top_;
     // BuildScaledScreen's last picture of each screen, shown again while the GPU has not finished the next one: its place
     // in the transfers' order, and the frame (next_sequence_) it was read at
     struct LastScaled {

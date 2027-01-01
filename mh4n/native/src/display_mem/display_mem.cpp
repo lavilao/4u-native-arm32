@@ -248,7 +248,12 @@ void DisplayMemGpu::VBlank(u32 screen) {
             frame.tick = link_->runtime->Clock().Now();
         }
     }
-    frame.top = BuildScreen(0);
+    if (scaled_ != nullptr && scaled_->RepeatTopScreen() && last_complete_top_) {
+        frame.top = last_complete_top_;
+    } else {
+        frame.top = BuildScreen(0);
+        last_complete_top_ = frame.top;
+    }
     // the touch screen while it is hidden: not built (the renderer draws neither it nor its picture then, and
     // building it from its framebuffer's memory would wait for the GPU)
     const bool bottom_hidden = scaled_ != nullptr && touch_hidden_;

@@ -1172,6 +1172,7 @@ public:
     // ---- ScaledScreens ----
     u32 ScreenScale() const override { return scale_; }
     bool HasScreens() const override { return scale_ > 1 || async_; }
+    bool RepeatTopScreen() const override { return skip_top_picture_; }
 
     ScreenRead ReadScaledScreen(u32 paddr, u32 format, u32 stride, u32 rows, std::vector<u8>& rgba, bool wait,
                                 u64* sequence) override {

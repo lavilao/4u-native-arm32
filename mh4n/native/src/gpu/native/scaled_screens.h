@@ -63,6 +63,8 @@ public:
     virtual u32 ScreenScale() const = 0;
     // The renderer makes screens (a scale above 1, or asynchronous screens); false: there is nothing to ask for.
     virtual bool HasScreens() const = 0;
+    // The last top-screen transfer omitted render draws: keep the previous published image.
+    virtual bool RepeatTopScreen() const { return false; }
 
     enum class ScreenRead { None, Pending, Ready };
     // The upright picture of the framebuffer at physical address `paddr` in display format `format` (the framebuffer
