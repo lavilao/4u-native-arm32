@@ -45,8 +45,14 @@ public:
         if (pages_[current_].used + size > page_bytes_) current_ = (current_ + 1) % pages_.size();
         for (size_t tried = 0; tried < pages_.size(); ++tried) {
             Page& page = pages_[current_];
+            // Flush may cover neighbouring noncoherent memory atoms. Do not append
+            // to a page while an earlier submission can still read any of its bytes.
+            if (page.ready > completed) {
+                current_ = (current_ + 1) % pages_.size();
+                continue;
+            }
             if (page.used + size > page_bytes_) {
-                if (page.pending || page.ready > completed) {
+                if (page.pending) {
                     current_ = (current_ + 1) % pages_.size();
                     continue;
                 }

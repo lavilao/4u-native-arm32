@@ -66,6 +66,22 @@ TEST_CASE("resident_vertices/page_eviction_does_not_erase_a_newer_version_on_ano
     CHECK(hit->offset == newer->offset);
 }
 
+TEST_CASE("resident_vertices/in_flight_pages_are_not_appended_to_even_when_space_remains") {
+    ResidentVertices cache(128, 128);
+    std::array<u8, 16> a{}, b{};
+    const auto first = cache.Get(a, 0);
+    REQUIRE(first);
+    cache.Submitted(1);
+    CHECK_FALSE(cache.Get(b, 0));
+    const auto hit = cache.Get(a, 0);
+    REQUIRE(hit);
+    CHECK_FALSE(hit->uploaded);
+    const auto next = cache.Get(b, 1);
+    REQUIRE(next);
+    CHECK(next->uploaded);
+    CHECK(next->offset != first->offset);
+}
+
 TEST_CASE("resident_vertices/capacity_and_alignment_are_bounded") {
     ResidentVertices disabled(0);
     std::array<u8, 1> a{};

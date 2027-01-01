@@ -6878,6 +6878,9 @@ private:
             if (pull_draw) {
                 upload += PullBytes();
             }
+            // A non-indexed draw can keep every vertex in the resident prefix. Ring::Map
+            // still needs a nonempty reservation even when there is nothing left to upload.
+            upload = std::max<u64>(upload, 16);
             rhi::Result<rhi::RingAllocation> upload_alloc = vertex_ring_->Map(upload, 16);
             if (!upload_alloc.ok()) {
                 return drop("the vertex buffers do not fit the ring");
