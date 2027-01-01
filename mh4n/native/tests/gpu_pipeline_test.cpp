@@ -502,6 +502,34 @@ TEST_CASE("pipeline/the_keys_seen_are_compiled_at_the_next_start_the_fallbacks_f
           pipeline::ReadStatus::Stale);
 }
 
+TEST_CASE("pipeline/serial_warmup_restores_pipelines_on_the_caller_with_no_compiler_workers") {
+    TempDir dir;
+    auto options = NoFiles();
+    options.folder = dir.path;
+    options.driver_cache = false;
+    options.background = false;
+    {
+        FakeHost fake;
+        auto provider = pipeline::MakeCachingProvider(fake.Host(), options);
+        REQUIRE(provider->Lookup(SpecialisedKey(1)).ok());
+        REQUIRE(provider->Lookup(SpecialisedKey(2)).ok());
+    }
+    options.serial_warm = true;
+    options.background = true;  // serial mode must override even a caller requesting workers
+    FakeHost fake;
+    auto provider = pipeline::MakeCachingProvider(fake.Host(), options);
+    CHECK(fake.Count() == 2);
+    CHECK(pipeline::StatsOf(*provider)->precompiled == 2);
+    CHECK(pipeline::StatsOf(*provider)->async_builds == 0);
+    for (const auto id : fake.threads) CHECK(id == std::this_thread::get_id());
+    REQUIRE(provider->Lookup(SpecialisedKey(1)).ok());
+    REQUIRE(provider->Lookup(SpecialisedKey(2)).ok());
+    CHECK(fake.Count() == 2);
+    REQUIRE(provider->Lookup(SpecialisedKey(3)).ok());
+    CHECK(fake.Count() == 3);
+    for (const auto id : fake.threads) CHECK(id == std::this_thread::get_id());
+}
+
 // (1.0.2, T27) The list compiled at start keeps its list_max most used keys and lets the others go; a start after a
 // session that ended inside a fallback's build (its file) builds no fallback ahead, and the file goes once one is built.
 TEST_CASE("pipeline/the_list_keeps_its_most_used_keys_and_a_fallback_cut_short_is_not_built_ahead_again") {

@@ -429,6 +429,7 @@ struct DeviceProfile {
     // False on every device with the vendored backend: Vulkan's MIN and MAX ignore the blend factors,
     // the PICA's do not (design 5.3).
     bool has_blend_minmax_factor = false;
+    bool relaxed_colors = false;  // bounded colour arithmetic only; coordinates/depth stay full precision
 
     bool operator==(const DeviceProfile&) const = default;
 };

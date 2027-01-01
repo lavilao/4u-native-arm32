@@ -958,14 +958,15 @@ int main(int argc, char* argv[]) {
         // new effect in every session, 4u-native #48. 1.0, as MHGU for Android's: the list again, compiled from the start
         // on one worker, and every driver compile, the renderer's too, takes one lock (mh4n backend/core/device.cpp
         // OneCompileAtATime): never two at once.)
-        // A PowerVR Rogue (GE8300, GE8320, GM9446...) is back to 0.1.9.2's way, with no list: on 1.0 a GE8300 and a
+        // A PowerVR Rogue (GE8300, GE8320, GM9446...) must keep list compilation off workers: on 1.0 a GE8300 and a
         // GE8320 (driver 1.15@6070602) closed at every start from their second session on, the first one with a list to
         // compile, with a SIGSEGV in the driver's compiler (libusc.so PVRUniFlexCompileToHw) on the renderer's thread
         // while the worker compiled the list (243 of 350 keys done, and 865 keys). The lock covers the app's calls into
         // the compiler, but the Rogue driver also compiles inside the renderer's own Vulkan calls, outside it. 0.1.6 to
         // 0.1.9.2 built every pipeline on the renderer thread and never closed so. A PowerVR B-Series (BXM-8-256, its
         // own driver) keeps 1.0's list on one worker: it plays so (4u-native #31). MH4U_POWERVR_LIST=1: the list on any
-        // PowerVR, =0: on none (test aids; launch.txt's env=).
+        // PowerVR, =0: on none (test aids; launch.txt's env=). Without that override, Rogue restores its list
+        // serially before drawing starts, with no compiler worker.
         if (first_run_gpu_name().find("PowerVR") != std::string::npos) {
             const char* list_env = std::getenv("MH4U_POWERVR_LIST");
             const bool rogue = first_run_gpu_name().find("Rogue") != std::string::npos;
@@ -974,13 +975,16 @@ int main(int argc, char* argv[]) {
             if (list) {
                 args.push_back("--pipeline-workers");
                 args.push_back("1");
+            } else if (rogue && list_env == nullptr) {
+                // Restore the manifest before any drawing, entirely on the renderer thread. A
+                // worker (even one under OneCompileAtATime) races Rogue's internal compiler.
+                args.push_back("--pipeline-serial-warm");
             } else {
                 args.push_back("--no-pipeline-list");
             }
             const char* how = list ? "pipelines built one at a time, the saved list on one worker from the start, no ubershader"
                               : rogue && list_env == nullptr
-                                  ? "pipelines built one at a time when first drawn, no ubershader, no list at start (a Rogue: "
-                                    "as 0.1.9.2, its compiler closed the game with the list on a worker)"
+                                  ? "saved pipelines compiled first on the renderer thread, no compiler workers or ubershader"
                                   : "pipelines built one at a time when first drawn, no ubershader, no list at start";
             Logf("PowerVR: %s", how);
             // (in log.txt too: what a shared log has to show, 4u-native #31)

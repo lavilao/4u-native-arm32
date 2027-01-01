@@ -1808,6 +1808,31 @@ TEST_CASE("compute/a_compute_pipeline_writes_a_storage_buffer") {
 
 // ---- rings --------------------------------------------------------------------------------------------------------
 
+TEST_CASE("ring/a_resident_prefix_is_never_allocated_even_after_wraparound") {
+    auto backend = test::RequireBackend();
+    if (!backend) return;
+    auto made = backend->CreateRing(256, BufferUsage::Vertex | BufferUsage::Storage, "prefixed ring", 64);
+    REQUIRE_MESSAGE(made.ok(), made.error());
+    Ring& ring = **made;
+    CHECK(ring.Size() == 256);
+    CHECK(ring.GetBuffer()->Size() == 320);
+    std::memset(ring.GetBuffer()->Mapped().data(), 0x5A, 64);
+    ring.GetBuffer()->Flush(0, 64);
+    CHECK_FALSE(ring.Map(16, 128).ok());  // absolute offsets must still satisfy Map alignment
+    CHECK_FALSE(ring.Map(257, 16).ok());
+    for (unsigned i = 0; i < 3; ++i) {
+        auto rec = backend->BeginRecording();
+        auto alloc = ring.Map(256, 16);
+        REQUIRE_MESSAGE(alloc.ok(), alloc.error());
+        CHECK(alloc->offset == 64);
+        std::memset(alloc->data.data(), static_cast<int>(i), alloc->data.size());
+        REQUIRE(ring.Commit(256).ok());
+        const auto ready = backend->Submit(std::move(rec));
+        backend->WaitIdle(ready);
+        for (size_t j = 0; j < 64; ++j) CHECK(ring.GetBuffer()->Mapped()[j] == 0x5A);
+    }
+}
+
 TEST_CASE("ring/wraps_and_reuses_space_only_after_its_value_has_passed") {
     std::shared_ptr<Backend> backend = test::RequireBackend();
     if (!backend) return;

@@ -88,6 +88,9 @@ struct CachingOptions {
     bool use_fallback = true;
     u32 fallback_per_window = 0;  // 0: no limit
     bool warm = false;
+    // Rogue's compiler cannot overlap the renderer's Vulkan calls. Restore the saved list on the
+    // renderer thread before rendering starts, with no compiler workers (not --warm on a worker).
+    bool serial_warm = false;
     bool force_ubershader = false;
     // (1.0.2) The list compiled at start: at most list_max keys, the most used (0: all); and where the process's memory map
     // entries can be counted (Linux), its compile stops past map_entries_percent of the system's most (0: never).

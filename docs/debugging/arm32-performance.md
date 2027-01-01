@@ -47,5 +47,68 @@ La actividad de selección de carpeta puede reescribir `launch.txt`;
 confirmar las variables en el principio del registro de cada sesión.
 Comparar la misma escena con caché caliente y los mismos ajustes.
 No usar `MH4N_GPU_TIME=1`: espera a la GPU en cada VBlank y altera la prueba.
-El modo Rogue mantiene la compilación síncrona: activar la lista concurrente
-reintroduce cierres documentados del controlador y no es una optimización validada.
+Rogue mantiene la compilación en el hilo del renderizador. La lista se restaura
+antes de dibujar, sin workers de compilación; activar la lista concurrente con
+`MH4U_POWERVR_LIST=1` sigue siendo una prueba no validada que puede cerrar el controlador.
+
+## Optimización del render sin regenerar la biblioteca (2027-01-01)
+
+La biblioteca Android conserva el identificador `56e7017a868192b1`. No se cambia
+el recompilador, su runtime, los hooks ni el ABI; basta con actualizar el APK.
+La compilación del APK y las pruebas C++ se ejecutan exclusivamente en GitHub.
+
+* **Vértices residentes:** ARM32 reserva 4 MiB delante del ring de vértices y
+  otros 4 MiB para su copia de comprobación en CPU. Los buffers contiguos de
+  al menos 256 bytes se reutilizan, también en los dibujos con fix-up pull.
+  Se comparan todos sus bytes antes de cada uso: una escritura guest sin flush
+  también se detecta. Las páginas conservan las versiones que siguen en uso
+  por la GPU; una caché llena vuelve al streaming, sin esperar ni sobrescribirlas.
+  No se guardan resultados de sombreado ni se elimina el fix-up de quaterniones.
+  `MH4N_VERTEX_CACHE_MB=0` recupera la ruta anterior; acepta 0–16 MiB.
+  Los contadores son `vertex_cache_hits`, `vertex_cache_misses` (altas admitidas)
+  y `vertex_cache_saved_bytes`. La comparación cuesta CPU: medir la ganancia,
+  especialmente en escenas con geometría que cambia en cada cuadro.
+* **Manifiesto de pipelines en Rogue:** se conserva la lista y se recompila
+  en el propio hilo del render antes de empezar a dibujar, sin ubershader ni
+  workers compilando durante el render. Se priorizan hasta 1024 claves por uso;
+  el presupuesto predeterminado de precarga es 8000 ms (una compilación ya
+  empezada puede rebasarlo). Lo restante se compila al primer uso.
+  `MH4N_PIPELINE_WARM_MS=0` conserva el manifiesto pero omite la precarga;
+  `MH4U_POWERVR_LIST=0` recupera el modo anterior sin manifiesto.
+  Se reutilizan las cachés existentes; el primer arranque todavía aprende las
+  claves que no habían sido guardadas. Las escenas nuevas aún pueden pausar.
+  El blob del driver se guarda al cerrar, sin lecturas concurrentes durante
+  el render; el manifiesto y SPIR-V sí se guardan periódicamente.
+* **Precisión de colores:** PowerVR ARM32 permite `mediump` en las variables
+  de color del combinador. Coordenadas, profundidad, tablas y cálculo de índices
+  mantienen su precisión. Es RelaxedPrecision de SPIR-V: no garantiza que el
+  driver elija FP16 ni que duplique la velocidad. Revisar diferencias de color
+  y alpha test en el teléfono; `MH4N_FRAGMENT_MEDIUMP=0` vuelve a highp.
+
+Las pruebas nuevas comprueban cambios guest sin flush, padding, agotamiento,
+reciclaje y extensión de vida de páginas al reutilizarlas; prefijo del ring
+intacto al dar la vuelta; precarga sin compilación en otro hilo; generación
+SPIR-V con precisión relajada; y píxeles del renderizador tras reutilizar y
+cambiar una malla. CI ejecuta además las regresiones existentes de vértices,
+shaders, TEV, composición y pipelines sobre Vulkan por software. Esto no
+sustituye una prueba del controlador PowerVR ni una medición de FPS en el Redmi.
+
+No se aplica `-O2` a la biblioteca ya generada: requeriría recompilarla.
+El salto de cuadros, el desacoplamiento adicional del reloj y quitar el
+fix-up de iluminación necesitan validar lecturas de targets, geometría y
+sincronización; no se fuerzan a partir de trazas de escenas distintas.
+La GPU del Redmi carece de timestamps en Vulkan: los tiempos CPU y las esperas
+no bastan para concluir que la GPU tiene capacidad libre.
+
+Para comparar, mantener escena, resolución, sombras y pantalla oculta iguales.
+Probar dos sesiones para que el manifiesto aprenda la primera y se precargue
+en la segunda; conservar las variables de medición de la sección anterior.
+Anotar FPS/tiempo de cuadro y guardar el log con los tres contadores de caché,
+la línea `fragment colours` y la línea `serial warmup`. Una comparación A/B
+puede añadir a la misma línea `env=`:
+
+```text
+MH4N_VERTEX_CACHE_MB=0 MH4N_FRAGMENT_MEDIUMP=0 MH4U_POWERVR_LIST=0
+```
+
+Quitar esas tres asignaciones vuelve a activar los nuevos valores automáticos.

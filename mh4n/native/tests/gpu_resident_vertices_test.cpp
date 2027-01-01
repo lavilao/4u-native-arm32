@@ -1,0 +1,87 @@
+#include <doctest/doctest.h>
+
+#include <array>
+#include <vector>
+
+#include "gpu/native/resident_vertices.h"
+
+using mh4n::u8;
+using mh4n::gpu::native::ResidentVertices;
+
+TEST_CASE("resident_vertices/exact_checks_detect_unflushed_guest_writes_and_keep_old_versions") {
+    ResidentVertices cache(256, 128);
+    std::array<u8, 32> guest{};
+    const auto first = cache.Get(guest, 0);
+    REQUIRE(first);
+    CHECK(first->uploaded);
+    const auto hit = cache.Get(guest, 0);
+    REQUIRE(hit);
+    CHECK_FALSE(hit->uploaded);
+    CHECK(hit->offset == first->offset);
+    guest[17] = 42;  // no flush notification
+    const auto changed = cache.Get(guest, 0);
+    REQUIRE(changed);
+    CHECK(changed->uploaded);
+    CHECK(changed->offset != first->offset);
+    CHECK(cache.Data(first->offset, guest.size())[17] == 0);
+    CHECK(cache.Data(changed->offset, guest.size())[17] == 42);
+    for (const u8 byte : cache.Data(changed->offset + guest.size(), ResidentVertices::kTail)) CHECK(byte == 0);
+}
+
+TEST_CASE("resident_vertices/reuse_extends_lifetime_and_full_cache_streams_without_waiting") {
+    ResidentVertices cache(128, 64);
+    std::array<u8, 32> a{}, b{}, c{};
+    a[0] = 1; b[0] = 2; c[0] = 3;
+    REQUIRE(cache.Get(a, 0));
+    cache.Submitted(1);
+    REQUIRE(cache.Get(b, 0));
+    cache.Submitted(2);
+    CHECK_FALSE(cache.Get(c, 0));  // both pages still in use
+    const auto hit = cache.Get(a, 1);
+    REQUIRE(hit);
+    CHECK_FALSE(hit->uploaded);
+    CHECK_FALSE(cache.Get(c, 1));  // even though a's old submission finished: this recording uses it
+    cache.Submitted(3);
+    CHECK_FALSE(cache.Get(c, 1));
+    const auto next = cache.Get(c, 2);  // b is now reusable
+    REQUIRE(next);
+    CHECK(next->uploaded);
+    CHECK(next->offset != hit->offset);
+    CHECK(cache.Data(hit->offset, 1)[0] == 1);
+}
+
+TEST_CASE("resident_vertices/page_eviction_does_not_erase_a_newer_version_on_another_page") {
+    ResidentVertices cache(128, 64);
+    std::array<u8, 32> a{}, b{};
+    REQUIRE(cache.Get(a, 0));
+    cache.Submitted(1);
+    a[0] = 99;
+    const auto newer = cache.Get(a, 0);
+    REQUIRE(newer);
+    cache.Submitted(2);
+    REQUIRE(cache.Get(b, 1));  // evicts a's older page
+    const auto hit = cache.Get(a, 1);
+    REQUIRE(hit);
+    CHECK_FALSE(hit->uploaded);
+    CHECK(hit->offset == newer->offset);
+}
+
+TEST_CASE("resident_vertices/capacity_and_alignment_are_bounded") {
+    ResidentVertices disabled(0);
+    std::array<u8, 1> a{};
+    CHECK_FALSE(disabled.Get(a, 0));
+    ResidentVertices cache(128, 64);
+    CHECK_FALSE(cache.Get({}, 0));
+    std::array<u8, 49> too_big{};
+    CHECK_FALSE(cache.Get(too_big, 0));
+    std::vector<std::array<u8, 1>> sources(4);
+    for (auto& source : sources) {
+        const auto alloc = cache.Get(source, 0);
+        REQUIRE(alloc);
+        CHECK(alloc->offset % 16 == 0);
+        CHECK(alloc->offset + 1 + ResidentVertices::kTail <= cache.Size());
+    }
+    CHECK_FALSE(cache.Get(a, 0));  // all pages belong to the unsubmitted recording
+    cache.Submitted(0);  // an abandoned/failed submission releases the pages
+    CHECK(cache.Get(a, 0));
+}

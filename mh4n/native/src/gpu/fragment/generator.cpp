@@ -271,11 +271,11 @@ vec4 ProcTex();
 )";
 
 constexpr const char* kGlobals = R"(
-vec4 rounded_primary_color = vec4(0.0);
-vec4 primary_fragment_color = vec4(0.0);
-vec4 secondary_fragment_color = vec4(0.0);
-vec4 combiner_buffer = vec4(0.0);
-vec4 combiner_output = vec4(0.0);
+MH4N_COLOR vec4 rounded_primary_color = vec4(0.0);
+MH4N_COLOR vec4 primary_fragment_color = vec4(0.0);
+MH4N_COLOR vec4 secondary_fragment_color = vec4(0.0);
+MH4N_COLOR vec4 combiner_buffer = vec4(0.0);
+MH4N_COLOR vec4 combiner_output = vec4(0.0);
 )";
 
 // The values of the enumerators the generator tests itself.
@@ -343,6 +343,9 @@ private:
         e_.Raw("#version 450\n");
         // texelFetch and textureSize on a separate texture (design 5.6)
         e_.Raw("#extension GL_EXT_samplerless_texture_functions : enable\n");
+        // Relax only bounded colours. Lowering the default float precision also lowers texture
+        // coordinates, fog/LUT indices and depth, producing unrelated rendering errors.
+        e_.Raw(profile_.relaxed_colors ? "#define MH4N_COLOR mediump\n" : "#define MH4N_COLOR highp\n");
         if (e_.pass() == ShaderPass::ShadowWrite && profile_.interlock) {
             // Azahar's DefineExtensions for the shadow write; the generator declares no pixel_interlock_* layout, and glslang
             // defaults to pixel_interlock_ordered (design 5.1).
@@ -416,12 +419,12 @@ private:
         // Write shader source to emulate all enabled PICA lights.
         Features(Point::Lighting);
 
-        e_.Raw("vec4 next_combiner_buffer = tev_combiner_buffer_color;\n"
+        e_.Raw("MH4N_COLOR vec4 next_combiner_buffer = tev_combiner_buffer_color;\n"
                "combiner_buffer = vec4(0.0);\n"
                "combiner_output = vec4(0.0);\n");
-        e_.Raw("vec3 color_results_1 = vec3(0.0);\n"
-               "vec3 color_results_2 = vec3(0.0);\n"
-               "vec3 color_results_3 = vec3(0.0);\n");
+        e_.Raw("MH4N_COLOR vec3 color_results_1 = vec3(0.0);\n"
+               "MH4N_COLOR vec3 color_results_2 = vec3(0.0);\n"
+               "MH4N_COLOR vec3 color_results_3 = vec3(0.0);\n");
         e_.Raw("float alpha_results_1 = 0.0;\n"
                "float alpha_results_2 = 0.0;\n"
                "float alpha_results_3 = 0.0;\n");

@@ -4,6 +4,8 @@
 // copied from Azahar here. See key.h for `DeviceProfile` itself.
 #pragma once
 
+#include <cstdlib>
+
 #include "gpu/backend/rhi.h"
 #include "gpu/fragment/key.h"
 
@@ -19,6 +21,10 @@ inline DeviceProfile ProfileOf(const rhi::Capabilities& caps) {
     profile.interlock = caps.interlock;
     profile.geometry_shader = caps.geometry_shader;
     profile.has_blend_minmax_factor = false;
+#if defined(__arm__) && !defined(__aarch64__)
+    profile.relaxed_colors = caps.vendor_id == 0x1010;  // PowerVR on ARM32
+#endif
+    if (const char* v = std::getenv("MH4N_FRAGMENT_MEDIUMP")) profile.relaxed_colors = *v == '1';
     return profile;
 }
 

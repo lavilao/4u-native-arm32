@@ -1865,6 +1865,34 @@ bool UniformColour(const std::vector<u8>& rgba, std::array<int, 4> want, std::st
 
 }  // namespace
 
+TEST_CASE("fragment/relaxed_colours_compile_without_lowering_coordinate_or_depth_precision") {
+    DeviceProfile profile;
+    profile.relaxed_colors = true;
+    const auto specialised = GenerateSpecialised(FragmentKey{}, profile, ShaderPass::Normal);
+    REQUIRE_MESSAGE(specialised.ok(), specialised.error);
+    CHECK(specialised.glsl.find("#define MH4N_COLOR mediump") != std::string::npos);
+    CHECK(specialised.glsl.find("MH4N_COLOR vec4 combiner_output") != std::string::npos);
+    CHECK(specialised.glsl.find("in vec2 texcoord0;") != std::string::npos);
+    CHECK(specialised.glsl.find("precision mediump float") == std::string::npos);
+    const auto uber = GenerateUber(ShaderPass::Normal, profile);
+    REQUIRE_MESSAGE(uber.ok(), uber.error);
+    bool relaxed = false;
+    for (size_t i = 5; i < specialised.spirv.size();) {
+        const u32 instruction = specialised.spirv[i];
+        const size_t words = instruction >> 16;
+        REQUIRE(words != 0);
+        REQUIRE(i + words <= specialised.spirv.size());
+        // OpDecorate (71), RelaxedPrecision (0): proves glslang emitted the requested precision.
+        if ((instruction & 0xFFFF) == 71 && words >= 3 && specialised.spirv[i + 2] == 0) relaxed = true;
+        i += words;
+    }
+    CHECK(relaxed);
+    profile.relaxed_colors = false;
+    const auto precise = GenerateSpecialised(FragmentKey{}, profile, ShaderPass::Normal);
+    REQUIRE_MESSAGE(precise.ok(), precise.error);
+    CHECK(precise.spirv != specialised.spirv);
+}
+
 TEST_CASE("native/registered_with_its_option_and_makes_no_device_in_the_constructor") {
     CHECK(Registry<mh4n::gpu::GpuFactory>::Instance().Find("native") != nullptr);
     CHECK(Usage("capture-player").find("--force-ubershader") != std::string::npos);
@@ -1910,6 +1938,36 @@ TEST_CASE("native/an_accelerated_draw_takes_the_translated_vertex_stage_and_matc
     CHECK(sim.Counter("cpu_path_draws") == 0);
     CHECK(sim.Counter("translate_failures") == 0);
     CHECK(sim.Counter("native_draws") == 1);
+}
+
+TEST_CASE("native/resident_vertices_reuse_meshes_and_observe_writes_without_flushes") {
+    const char* cache = std::getenv("MH4N_VERTEX_CACHE_MB");
+    if (cache == nullptr || std::atoi(cache) == 0 || !test::RequireBackend()) return;
+    Sim sim;
+    CmdList l;
+    FramebufferRegisters(l);
+    VertexProgram(l, 2);
+    l.Write(kRegUseGs, 0);
+    l.Write(kRegTopology, 0);
+    // Nine vertices exceed the admission threshold. Three identical triangles give a simple oracle.
+    const auto mesh = [](std::array<int, 4> colour) {
+        std::vector<u8> bytes;
+        const auto tri = TriangleVertices(colour);
+        for (unsigned i = 0; i < 3; ++i) bytes.insert(bytes.end(), tri.begin(), tri.end());
+        return bytes;
+    };
+    sim.Write(kVertexBase, mesh({51, 102, 153, 204}));
+    l.Write(0x228, 9).Write(0x22A, 0).Write(0x22E, 0);
+    sim.Submit(l);
+    sim.Submit(l);
+    CHECK(sim.Counter("vertex_cache_misses") == 1);
+    CHECK(sim.Counter("vertex_cache_hits") == 1);
+    std::string why;
+    CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {51, 102, 153, 204}, &why), why);
+    sim.Write(kVertexBase, mesh({153, 51, 204, 102}));
+    sim.Submit(l);
+    CHECK(sim.Counter("vertex_cache_misses") == 2);
+    CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {153, 51, 204, 102}, &why), why);
 }
 
 TEST_CASE("native/force_ubershader_gives_the_same_pixels_and_counts_the_fallback") {

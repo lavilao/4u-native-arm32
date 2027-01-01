@@ -14,6 +14,36 @@ permissions:
   contents: write
 
 jobs:
+  renderer-tests:
+    name: Renderer regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: CMake, Ninja and software Vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build mesa-vulkan-drivers
+      - name: Build renderer tests
+        run: |
+          cmake -S mh4n/native -B build/renderer-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DMH4N_TESTS=ON -DMH4N_WERROR=ON
+          cmake --build build/renderer-tests --parallel 2 --target \
+            gpu_resident_vertices_test gpu_backend_core_test gpu_pipeline_test \
+            gpu_tev_test gpu_vertex_test gpu_shader_test gpu_compose_test
+      - name: Check cache lifetimes, shader output, pipelines and vertex loading
+        env:
+          MH4N_REQUIRE_VULKAN: '1'
+        run: |
+          ctest --test-dir build/renderer-tests --output-on-failure \
+            -R '^gpu_(resident_vertices|backend_core|pipeline|tev|vertex|shader|compose)_test$'
+      - name: Exercise resident vertices and relaxed colours
+        env:
+          MH4N_REQUIRE_VULKAN: '1'
+          MH4N_VERTEX_CACHE_MB: '1'
+          MH4N_FRAGMENT_MEDIUMP: '1'
+        run: build/renderer-tests/bin/gpu_tev_test
+
   apk:
     name: The armeabi-v7a APK
     runs-on: ubuntu-24.04

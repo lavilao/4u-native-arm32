@@ -1053,7 +1053,10 @@ public:
     // ---- core: resources ----
     Result<std::shared_ptr<Buffer>> CreateBuffer(const BufferDesc& desc);
     // A ring buffer of `size` bytes in the Upload heap, usable as `usage` (Transfer is not needed).
-    Result<std::unique_ptr<Ring>> CreateRing(u64 size, BufferUsage usage, std::string name = {});
+    // Optional prefix in the same buffer, outside the ring's allocator (e.g. resident vertex data).
+    // The caller owns its synchronization. Its size must be a multiple of every Map alignment.
+    // Size() remains the ring capacity; GetBuffer()->Size() includes the prefix.
+    Result<std::unique_ptr<Ring>> CreateRing(u64 size, BufferUsage usage, std::string name = {}, u64 prefix_size = 0);
     Result<std::shared_ptr<BindingSet>> CreateBindingSet(const BindingSetDesc& desc);
     Result<std::shared_ptr<Pipeline>> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc);
     Result<std::shared_ptr<Pipeline>> CreateComputePipeline(const ComputePipelineDesc& desc);

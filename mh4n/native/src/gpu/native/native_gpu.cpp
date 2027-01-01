@@ -71,6 +71,7 @@
 #include "gpu/native/process_memory.h"
 #include "gpu/native/scaled_screens.h"
 #include "gpu/native/provider_select.h"
+#include "gpu/native/resident_vertices.h"
 #include "gpu/native/vertex_input.h"
 #include "gpu/pica/command_processor.h"
 #include "gpu/shader/vertex_shader.h"
@@ -1590,6 +1591,9 @@ public:
         add("fixup_draws", frame_.fixup_draws);
         add("pull_draws", frame_.pull_draws);
         add("pull_vertices", frame_.pull_vertices);
+        add("vertex_cache_hits", frame_.vertex_cache_hits);
+        add("vertex_cache_misses", frame_.vertex_cache_misses);
+        add("vertex_cache_saved_bytes", frame_.vertex_cache_saved_bytes);
         add("touch_skipped", frame_.touch_skipped);
         add("target_pictures", frame_.target_pictures);
         add("target_write_handovers", frame_.target_write_handovers);
@@ -1750,6 +1754,7 @@ private:
         u64 tile_draws = 0;          // ... drawn in one pass instead of copied (DrawTiles, gpu4)
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
+        u64 vertex_cache_hits = 0, vertex_cache_misses = 0, vertex_cache_saved_bytes = 0;
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
         // screen targets (gpu3): pictures that were the target's own image; hand-overs at a write, at a VBlank and at a
         // ping-pong; the pixels they copied and owed; owed pixels taken back (the expected clear did not come) and owed
@@ -1810,6 +1815,8 @@ private:
                                  "MH4N_TARGET_SCREENS=1: the target's own pictures)");
         }
         profile_ = fragment::ProfileOf(caps);
+        MH4N_LOG(Info, kLog, "fragment colours: {} (MH4N_FRAGMENT_MEDIUMP=0|1)",
+                 profile_.relaxed_colors ? "mediump" : "highp");
 
         // The quaternion fix-up of lit draws (lighting/, N2-09; design 5.5): --lighting-fixup (native_gpu.h), the environment's
         // MH4N_LIGHTING_FIXUP first. The fixed geometry stage is registered on a device with geometry shaders unless the
@@ -1923,9 +1930,25 @@ private:
         composer_ = std::move(*composer);
         rhi::Result<std::unique_ptr<fragment::FragmentUniformRing>> uniforms = fragment::FragmentUniformRing::Create(*backend_, kFragmentUniformRingBytes);
         rhi::Result<std::unique_ptr<fragment::TableRings>> tables = fragment::TableRings::Create(*backend_);
+        // Resident buffers share the pull shader's existing storage binding: a reserved prefix of the
+        // vertex ring, never allocated by Map. No shader or code-library ABI change is needed.
+        const u64 resident_bytes = [] {
+            const char* v = std::getenv("MH4N_VERTEX_CACHE_MB");
+            if (v != nullptr) return u64{static_cast<u32>(std::clamp(std::atoi(v), 0, 16))} << 20;
+#if defined(__arm__) && !defined(__aarch64__)
+            return 4ull << 20;
+#else
+            return u64{0};
+#endif
+        }();
         rhi::Result<std::unique_ptr<rhi::Ring>> vertex_ring =
             backend_->CreateRing(kVertexRingBytes, rhi::BufferUsage::Vertex | rhi::BufferUsage::Index | rhi::BufferUsage::Storage,
-                                 "native vertices");
+                                 "native vertices", resident_bytes);
+        if (!vertex_ring.ok() && resident_bytes != 0) {
+            MH4N_LOG(Warning, kLog, "resident vertices: allocation failed, using streaming buffers");
+            vertex_ring = backend_->CreateRing(kVertexRingBytes,
+                rhi::BufferUsage::Vertex | rhi::BufferUsage::Index | rhi::BufferUsage::Storage, "native vertices");
+        }
         rhi::Result<std::unique_ptr<rhi::Ring>> vs_ring =
             backend_->CreateRing(kVsUniformRingBytes, rhi::BufferUsage::Uniform | rhi::BufferUsage::Storage,
                                  "native vertex-stage uniforms");
@@ -1939,6 +1962,11 @@ private:
         uniform_ring_ = std::move(*uniforms);
         tables_ = std::move(*tables);
         vertex_ring_ = std::move(*vertex_ring);
+        const u64 prefix = vertex_ring_->GetBuffer()->Size() - kVertexRingBytes;
+        if (prefix != 0) {
+            resident_vertices_ = std::make_unique<ResidentVertices>(static_cast<size_t>(prefix));
+            MH4N_LOG(Info, kLog, "resident vertices: {} MiB on the GPU and {} MiB of exact byte checks", prefix >> 20, prefix >> 20);
+        }
         vs_ring_ = std::move(*vs_ring);
         staging_ring_ = std::move(*staging);
         fragment_state_ = std::make_unique<fragment::FragmentState>(profile_, *registry_);
@@ -2044,6 +2072,7 @@ private:
         composer_->BeginRecording(*rec_);
         uniform_ring_->BeginRecording();
         ++recording_serial_;
+        resident_completed_ = resident_vertices_ != nullptr ? backend_->CompletedValue() : 0;
         if (trace_.active) {
             TraceEvent("recording");  // (what each recording does first: the dummies' clears, until they are cleared once)
         }
@@ -2066,6 +2095,7 @@ private:
         ++frame_.submits;
         last_submit_ = backend_->Submit(std::move(*rec_));
         rec_.reset();
+        if (resident_vertices_ != nullptr) resident_vertices_->Submitted(last_submit_);
         composer_->Submitted(last_submit_ > 0);
         for (std::shared_ptr<rhi::Image>& image : retire_after_submit_) backend_->Retire(std::move(image), last_submit_);
         retire_after_submit_.clear();
@@ -6786,8 +6816,27 @@ private:
             const bool upload_indices = loaded.index_type != vertex::IndexType::None && !pull_draw;
             const auto part = [](u64 size) { return (std::max<u64>(size, 16) + 15) & ~u64{15}; };
             u64 upload = upload_indices ? part(loaded.index_data.size()) : 0;
-            for (const vertex::VertexBuffer& b : loaded.buffers) {
-                upload += part(b.Bytes());
+            std::array<std::optional<size_t>, rhi::kMaxVertexBindings> resident{};
+            for (size_t i = 0; i < loaded.buffers.size(); ++i) {
+                const vertex::VertexBuffer& b = loaded.buffers[i];
+                if (resident_vertices_ != nullptr && i < resident.size() && b.source != nullptr &&
+                    b.source_stride == b.stride && b.Bytes() >= 256) {
+                    const auto cached = resident_vertices_->Get(
+                        {b.source, b.Bytes() - vertex::kVertexTailPadding}, resident_completed_);
+                    if (cached) {
+                        resident[i] = cached->offset;
+                        if (cached->uploaded) {
+                            const auto data = resident_vertices_->Data(cached->offset, b.Bytes());
+                            std::memcpy(vertex_ring_->GetBuffer()->Mapped().data() + cached->offset, data.data(), data.size());
+                            vertex_ring_->GetBuffer()->Flush(cached->offset, data.size());
+                            ++frame_.vertex_cache_misses;
+                        } else {
+                            ++frame_.vertex_cache_hits;
+                            frame_.vertex_cache_saved_bytes += b.Bytes();
+                        }
+                    }
+                }
+                if (i >= resident.size() || !resident[i]) upload += part(b.Bytes());
             }
             const u64 pull_at = upload;  // (a pull draw's block, after its buffers)
             if (pull_draw) {
@@ -6798,7 +6847,12 @@ private:
                 return drop("the vertex buffers do not fit the ring");
             }
             u64 at = 0;
-            for (const vertex::VertexBuffer& b : loaded.buffers) {
+            for (size_t i = 0; i < loaded.buffers.size(); ++i) {
+                const vertex::VertexBuffer& b = loaded.buffers[i];
+                if (i < resident.size() && resident[i]) {
+                    vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), *resident[i]});
+                    continue;
+                }
                 b.CopyTo(upload_alloc->data.data() + at);  // from guest memory
                 vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), upload_alloc->offset + at});
                 at += part(b.Bytes());
@@ -6838,7 +6892,7 @@ private:
                              : loaded.index_type == vertex::IndexType::U32 ? rhi::IndexType::U32
                                                                            : rhi::IndexType::U16;
             }
-            vertex_bytes_in_recording_ += bytes;
+            vertex_bytes_in_recording_ += upload + (pull_draw ? PullJobBytes() + 16 : 0);
             count = loaded.count;
             base_vertex = loaded.base_vertex;
             topology = ToRhiTopology(loaded.topology);
@@ -8529,6 +8583,8 @@ private:
     std::unique_ptr<fragment::FragmentUniformRing> uniform_ring_;
     std::unique_ptr<fragment::TableRings> tables_;
     std::unique_ptr<rhi::Ring> vertex_ring_, vs_ring_, staging_ring_;
+    std::unique_ptr<ResidentVertices> resident_vertices_;
+    u64 resident_completed_ = 0;
     std::unique_ptr<fragment::FragmentState> fragment_state_;
     std::unique_ptr<vertex::VertexLoader> loader_;
     cpuvertex::CpuVertexRunner runner_;

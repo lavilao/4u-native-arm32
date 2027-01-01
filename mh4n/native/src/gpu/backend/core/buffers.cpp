@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -234,8 +235,9 @@ struct RingState {
     // a timeline semaphore's value or the pending fences' status) only when the ring has no room with it. An older
     // value retires fewer spans, never too many.
     TimelineValue completed_seen = 0;
-    RingState(std::shared_ptr<Backend::Impl> b, std::shared_ptr<Buffer> buf, u64 size)
-        : backend(std::move(b)), buffer(std::move(buf)), allocator(size) {}
+    const u64 prefix_size;
+    RingState(std::shared_ptr<Backend::Impl> b, std::shared_ptr<Buffer> buf, u64 size, u64 prefix)
+        : backend(std::move(b)), buffer(std::move(buf)), allocator(size), prefix_size(prefix) {}
 };
 
 } // namespace
@@ -258,16 +260,19 @@ u64 Ring::Size() const {
 
 Result<RingAllocation> Ring::Map(u64 size, u64 alignment) {
     RingState& state = *impl_->state;
+    if (alignment != 0 && state.prefix_size % alignment != 0) {
+        return Error{"Ring::Map: the reserved prefix is not a multiple of the alignment"};
+    }
     std::unique_lock lock(state.mutex);
     bool fresh = false;  // completed_seen was read from the device during this Map
     for (;;) {
         const core::RingAllocator::Reservation r = state.allocator.TryMap(size, alignment, state.completed_seen);
         if (r.status == core::RingAllocator::Status::Ok) {
             impl_->last_size = size;
-            impl_->last_offset = r.offset;
+            impl_->last_offset = state.prefix_size + r.offset;
             RingAllocation allocation;
-            allocation.data = state.buffer->Mapped().subspan(r.offset, size);
-            allocation.offset = r.offset;
+            allocation.data = state.buffer->Mapped().subspan(impl_->last_offset, size);
+            allocation.offset = impl_->last_offset;
             allocation.wrapped = r.wrapped;
             return allocation;
         }
@@ -361,9 +366,12 @@ static bool RingInHostMemory(BufferUsage usage) {
     return host && !HasUsage(usage, BufferUsage::Transfer);
 }
 
-Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, std::string name) {
+Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, std::string name, u64 prefix_size) {
+    if (size == 0 || prefix_size > std::numeric_limits<u64>::max() - size) {
+        return Error{"CreateRing: invalid capacity or prefix size"};
+    }
     BufferDesc desc;
-    desc.size = size;
+    desc.size = size + prefix_size;
     desc.heap = Heap::Upload;
     desc.usage = usage;
     desc.name = std::move(name);
@@ -374,7 +382,7 @@ Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, s
         return Error{buffer.error()};
     }
     auto impl = std::make_unique<Ring::Impl>();
-    impl->state = std::make_shared<RingState>(impl_, *buffer, size);
+    impl->state = std::make_shared<RingState>(impl_, *buffer, size, prefix_size);
     return std::make_unique<Ring>(std::move(impl));
 }
 

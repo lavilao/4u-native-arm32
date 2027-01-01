@@ -350,14 +350,36 @@ private:
 CachingProvider::CachingProvider(const native::ProviderHost& host, const CachingOptions& options)
     : host_(host), options_(options) {
     host_.options = nullptr;  // valid only while the factory ran
+    if (options_.serial_warm) options_.background = false;
     Load();
+    if (options_.serial_warm) {
+        const auto t0 = Clock::now();
+        const char* limit = std::getenv("MH4N_PIPELINE_WARM_MS");
+        const long budget_ms = limit != nullptr ? std::clamp(std::strtol(limit, nullptr, 10), 0L, 60000L) : 8000L;
+        std::unique_lock lock(mutex_);
+        while (!background_.empty() && MsSince(t0) < budget_ms) {
+            const PipelineKey key = background_.front();
+            background_.pop_front();
+            (void)GetNow(lock, key);
+            ++stats_.precompiled;
+            pipeline_progress::g_done.store(static_cast<uint32_t>(stats_.precompiled), std::memory_order_relaxed);
+            CheckMapEntries(lock);
+        }
+        const size_t deferred = background_.size();
+        background_.clear();  // queued entries remain available for GetNow at their first draw
+        precompile_reported_ = true;
+        pipeline_progress::g_compiling.store(false, std::memory_order_relaxed);
+        frame_ = {};  // startup compilation is not the first rendered frame's cost
+        MH4N_LOG(Info, kLog, "serial warmup: {} pipelines in {:.0f} ms on the renderer thread, {} deferred, no compiler workers",
+                 stats_.precompiled, MsSince(t0), deferred);
+    }
     u32 workers = options_.workers;
     if (workers == 0) {
         const u32 cores = std::max(1u, std::thread::hardware_concurrency());
         workers = std::clamp(cores / 2, 2u, 5u) - 1;
     }
     background_limit_ = std::max(1u, workers - 1);
-    if (options_.background || !background_.empty()) {
+    if (!options_.serial_warm && (options_.background || !background_.empty())) {
         for (u32 i = 0; i < workers; ++i) {
             workers_.emplace_back([this] {
                 SetHostThreadName("mh4n-pipeline");
@@ -1161,7 +1183,13 @@ void CachingProvider::WriteFiles(bool final) {
         }
     }
     size_t blob_bytes = 0;
-    if (options_.driver_cache && host_.backend != nullptr && built > 0) {
+    // On Rogue, even reading the driver's blob must not overlap the renderer's Vulkan calls.
+    // The final save runs after all rendering and builds have ended. Keep the count for it.
+    if (options_.serial_warm && !final) {
+        std::lock_guard lock(mutex_);
+        built_since_blob_ += built;
+    }
+    if (options_.driver_cache && host_.backend != nullptr && built > 0 && (!options_.serial_warm || final)) {
         const std::vector<u8> blob = host_.backend->SavePipelineCache();
         blob_bytes = blob.size();
         if (blob.size() > 32 && !WriteBytes(driver_path_, blob, &error)) {
@@ -1191,10 +1219,13 @@ CachingOptions CachingOptionsFrom(const Options& options, bool force_ubershader)
         out.fallback_per_window = !out.never_wait || n == 1 ? 0 : static_cast<u32>(std::clamp<long>(n, 0, 100000));
     }
     out.warm = options.Has("--warm");
+    out.serial_warm = options.Has("--pipeline-serial-warm");
     // (1.0.2, T27; measurement aids) MH4N_PIPELINE_LIST_MAX=<n> the list's cap at start (0 none), MH4N_PIPELINE_MAP_PERCENT=<n>
     // where the list's compile stops, in % of the system's most memory map entries (0 never)
     if (const char* v = std::getenv("MH4N_PIPELINE_LIST_MAX")) {
         out.list_max = static_cast<u32>(std::clamp<long>(std::strtol(v, nullptr, 10), 0, 1000000));
+    } else if (out.serial_warm) {
+        out.list_max = 1024;  // keep ARM32's startup memory bounded too
     }
     if (const char* v = std::getenv("MH4N_PIPELINE_MAP_PERCENT")) {
         out.map_entries_percent = static_cast<u32>(std::clamp<long>(std::strtol(v, nullptr, 10), 0, 100));
@@ -1270,6 +1301,7 @@ MH4N_PIPELINE_OPTION("--warm", "", "pipelines (N2-16): compile the whole list of
 MH4N_PIPELINE_OPTION("--pipeline-dir", "DIR", "pipelines (N2-16): where the pipeline cache lives (default <--user>/cache/pipelines)");
 MH4N_PIPELINE_OPTION("--no-pipeline-files", "", "pipelines (N2-16): no pipeline cache is read or written");
 MH4N_PIPELINE_OPTION("--no-pipeline-list", "", "pipelines (N2-16): the list of pipelines seen is neither compiled at start nor written");
+MH4N_PIPELINE_OPTION("--pipeline-serial-warm", "", "compile the saved list on the renderer thread before rendering, with no compiler workers");
 MH4N_PIPELINE_OPTION("--no-driver-cache", "", "pipelines (N2-16): the driver's pipeline cache is neither loaded nor written");
 MH4N_PIPELINE_OPTION("--no-spirv-cache", "", "pipelines (N2-16): every shader goes through glslang (no SPIR-V cache)");
 MH4N_PIPELINE_OPTION("--pipeline-workers", "N", "pipelines (N2-16): the threads that compile pipelines (default: from the cores)");
