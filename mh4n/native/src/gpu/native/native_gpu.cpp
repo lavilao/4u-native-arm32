@@ -73,6 +73,7 @@
 #include "gpu/native/provider_select.h"
 #include "gpu/native/resident_vertices.h"
 #include "gpu/native/frame_skip.h"
+#include "gpu/native/screen_transfer_source.h"
 #include "gpu/native/vertex_input.h"
 #include "gpu/pica/command_processor.h"
 #include "gpu/shader/vertex_shader.h"
@@ -1299,19 +1300,35 @@ public:
             skip_top_picture_ = skipped_top_draws_;
             skipped_top_draws_ = false;
             skip_top_turn_ = false;
+            // DrawScaledScreen resolves the actual matching, newest source below. An
+            // older overlapping target must not determine which draws the next turn skips.
             top_source_ = 0;
-            for (const auto& t : targets_) {
-                if (!t->depth && regs.InputAddress() >= t->paddr && regs.InputAddress() < t->paddr + t->bytes) {
-                    top_source_ = t->paddr;
-                    break;
+            if (skip_top_picture_) {
+                ++frame_.frames_skipped;
+                ++frame_skip_pictures_;
+            }
+        } else {
+            const bool previous_picture = CompletePicture(last_top_width_, last_top_height_) != nullptr;
+            const int requested = g_frame_skip.load(std::memory_order_relaxed);
+            const std::string_view status = transfer_alternations_ < 4 || last_transfer_touch_ ? "waiting for screen turns"
+                                          : !shared_wanted_ ? "shared pictures unavailable"
+                                          : top_source_ == 0 ? "waiting for a matching screen target"
+                                          : !previous_picture ? "waiting for a complete shared picture" : "active";
+            skip_top_turn_ = frame_skip_cycle_.Next(requested, status == "active");
+            if (requested > 0) {
+                ++frame_skip_turns_;
+                if (skip_top_turn_) ++frame_skip_selected_;
+                const bool status_due = (status != frame_skip_status_ || frame_skip_turns_ % 120 == 0) &&
+                                        frame_skip_turns_ - frame_skip_logged_turn_ >= 30;
+                if (requested != frame_skip_logged_level_ || status_due) {
+                    MH4N_LOG(Info, kLog, "frame skip {}: {}; source {:08x}, turns {}, selected {}, skipped pictures {}, draws {}, screen copies avoided {}",
+                             requested, status, top_source_, frame_skip_turns_, frame_skip_selected_, frame_skip_pictures_,
+                             frame_skip_draws_, frame_skip_copies_);
+                    frame_skip_status_ = status;
+                    frame_skip_logged_turn_ = frame_skip_turns_;
                 }
             }
-            if (skip_top_picture_) ++frame_.frames_skipped;
-        } else {
-            const bool previous_picture = std::any_of(held_screens_.begin(), held_screens_.end(),
-                [&](const HeldScreen& h) { return h.last != nullptr && h.width == last_top_width_ && h.height == last_top_height_; });
-            skip_top_turn_ = frame_skip_cycle_.Next(g_frame_skip.load(std::memory_order_relaxed),
-                transfer_alternations_ >= 4 && !last_transfer_touch_ && shared_wanted_ && previous_picture && top_source_ != 0);
+            frame_skip_logged_level_ = requested;
         }
         if (!touch) ++top_transfers_;  // (MH4N_TOUCH_DUTY's frames)
         transfer_alternations_ = touch != last_transfer_touch_ ? std::min<u32>(transfer_alternations_ + 1, 1000) : 0;
@@ -1498,6 +1515,15 @@ public:
 
     std::optional<std::vector<RegisterWrite>> TakeRegisterWrites() override { return processor_.TakeRegisterWrites(); }
 
+    // The queue calls this on the renderer thread after the app pauses. Keep
+    // driver-cache capture out of ordinary gameplay and off the saver thread.
+    void SaveCaches() override {
+        if (!renderer_ready_ || provider_ == nullptr) return;
+        FlushHeldCpuDraw();
+        FlushRecording();
+        provider_->Checkpoint(true);
+    }
+
     void WriteBackColorBuffers() override {
         FlushHeldCpuDraw();
         if (renderer_ready_) {
@@ -1617,6 +1643,7 @@ public:
         add("vertex_cache_hits", frame_.vertex_cache_hits);
         add("frames_skipped", frame_.frames_skipped);
         add("frame_skip_draws", frame_.frame_skip_draws);
+        add("frame_skip_copies_avoided", frame_.frame_skip_copies_avoided);
         add("vertex_cache_misses", frame_.vertex_cache_misses);
         add("vertex_cache_saved_bytes", frame_.vertex_cache_saved_bytes);
         add("touch_skipped", frame_.touch_skipped);
@@ -1780,7 +1807,7 @@ private:
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
         u64 vertex_cache_hits = 0, vertex_cache_misses = 0, vertex_cache_saved_bytes = 0;
-        u64 frames_skipped = 0, frame_skip_draws = 0;
+        u64 frames_skipped = 0, frame_skip_draws = 0, frame_skip_copies_avoided = 0;
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
         // screen targets (gpu3): pictures that were the target's own image; hand-overs at a write, at a VBlank and at a
         // ping-pong; the pixels they copied and owed; owed pixels taken back (the expected clear did not come) and owed
@@ -1961,11 +1988,9 @@ private:
         const u64 resident_bytes = [] {
             const char* v = std::getenv("MH4N_VERTEX_CACHE_MB");
             if (v != nullptr) return u64{static_cast<u32>(std::clamp(std::atoi(v), 0, 16))} << 20;
-#if defined(__arm__) && !defined(__aarch64__)
-            return 4ull << 20;
-#else
+            // Opt in while measuring: a miss also copies a CPU snapshot, and a newly
+            // loaded area's changing geometry has not shown a gain on the ARM32 phone.
             return u64{0};
-#endif
         }();
         rhi::Result<std::unique_ptr<rhi::Ring>> vertex_ring =
             backend_->CreateRing(kVertexRingBytes, rhi::BufferUsage::Vertex | rhi::BufferUsage::Index | rhi::BufferUsage::Storage,
@@ -4375,33 +4400,20 @@ private:
         // The colour target it reads: the input's width and format, the input at the start of a row of tiles inside it.
         Target* source = nullptr;
         u32 first_row = 0;
-        bool stale = false;
+        ScreenTransferSource selected(input, regs.InputWidth(), height, in_format, scale_);
         const Target* stale_target = nullptr;
         for (auto& t : targets_) {
-            if (t->depth || t->scale != scale_ || t->width != regs.InputWidth() || ColorToTransferFormat(t->format) != in_format ||
-                input < t->paddr || input >= t->paddr + t->bytes) {
-                continue;
-            }
-            const u32 tile_row_bytes = t->width * 8 * ColorBytesPerPixel(t->format);
-            if ((input - t->paddr) % tile_row_bytes != 0) {
-                continue;
-            }
-            const u32 row = (input - t->paddr) / tile_row_bytes * 8;
-            if (row + height > t->height) {
-                continue;
-            }
-            if (t->stale) {
-                stale = true;
-                stale_target = t.get();
-                continue;
-            }
-            if (source == nullptr || t->drawn > source->drawn) {
+            const bool saw_stale = selected.SawStale();
+            if (selected.Consider({t->paddr, t->bytes, t->width, t->height, t->scale, ColorToTransferFormat(t->format),
+                                   ColorBytesPerPixel(t->format), t->depth, t->stale, t->drawn})) {
                 source = t.get();
-                first_row = row;
+                first_row = *selected.Row();
+            } else if (!saw_stale && selected.SawStale()) {
+                stale_target = t.get();
             }
         }
         if (source == nullptr) {
-            return NoteUnscaledScreen(input, stale ? "its render target is older than guest memory" : "no render target holds it",
+            return NoteUnscaledScreen(input, selected.SawStale() ? "its render target is older than guest memory" : "no render target holds it",
                                       stale_target);
         }
         // the rows a snapshot holds: those the blitter's window has in the source, in whole rows of tiles
@@ -4441,10 +4453,9 @@ private:
         const u32 n = scale_;
         const u32 image_width = height * n;  // upright: the framebuffer's rows across
         const u32 image_height = width * n;
-        if (!(width == 240 && height == 320)) {
-            last_top_width_ = image_width;
-            last_top_height_ = image_height;
-        }
+        const bool top = !(width == 240 && height == 320);
+        const std::shared_ptr<const SharedScreenPicture> repeated =
+            top && skip_top_picture_ ? CompletePicture(image_width, image_height) : nullptr;
         // Shared screens: the picture goes into a free buffer of the pool, and nothing is read back; else into the
         // entry's own image, copied for the host.
         // The hidden touch screen's picture is not drawn: nobody shows it (DisplayMemGpu does not build that screen while
@@ -4477,10 +4488,13 @@ private:
         }
         // gpu3: the top screen's picture is the target's own image where it can be (no upright copy; ScreenTarget).
         // MH4N_TARGET_SCREENS_CHECK=1 draws the copy too, to go with it.
-        TargetBuffer* const direct = picture ? TargetPicture(*source, width, height, in_format, out_format) : nullptr;
+        // An intentional skip reuses the complete picture before allocating a slot or
+        // drawing an upright copy. Its guest-memory snapshot below still runs in full.
+        const bool make_picture = picture && repeated == nullptr;
+        TargetBuffer* const direct = make_picture ? TargetPicture(*source, width, height, in_format, out_format) : nullptr;
         SharedSlot* const slot =
-            picture && (direct == nullptr || TargetScreensCheck()) ? TakeSharedSlot(image_width, image_height) : nullptr;
-        const bool upright = picture && (direct == nullptr || slot != nullptr);
+            make_picture && (direct == nullptr || TargetScreensCheck()) ? TakeSharedSlot(image_width, image_height) : nullptr;
+        const bool upright = make_picture && (direct == nullptr || slot != nullptr);
         if (upright && slot == nullptr &&
             (entry->image == nullptr || entry->image->Width() != image_width || entry->image->Height() != image_height)) {
             if (entry->image != nullptr) {
@@ -4703,7 +4717,11 @@ private:
                 slot->busy, slot->image->BufferRef(), slot->image->Id(), image_width, image_height, backend_,
                 std::make_shared<std::atomic<u64>>(entry->ready));
         }
-        if (direct != nullptr) {
+        if (repeated != nullptr) {
+            entry->picture = repeated;
+            ++frame_.frame_skip_copies_avoided;
+            ++frame_skip_copies_;
+        } else if (direct != nullptr) {
             // the target's image, as it is (handed to the app before it is written again: Detach), with the mapping the
             // upright copy's shader takes (kScreenFragmentGlsl)
             present::TargetLayout layout;
@@ -4727,6 +4745,18 @@ private:
             HoldIncomplete(*entry, image_width, image_height);
         } else {
             entry->picture.reset();
+        }
+        if (top) {
+            const std::array<u32, 9> topology{source->paddr, source->width, source->height, source->format,
+                                            n, width, height, out_format, regs.flags};
+            if (topology != frame_skip_topology_) {
+                frame_skip_cycle_.Reset();
+                frame_skip_topology_ = topology;
+            }
+            // Only the source that actually produced the screen authorises skipping.
+            top_source_ = source->paddr;
+            last_top_width_ = image_width;
+            last_top_height_ = image_height;
         }
         return entry;
     }
@@ -6580,6 +6610,7 @@ private:
             if (skip_top_draw) {
                 skipped_top_draws_ = true;
                 ++frame_.frame_skip_draws;
+                ++frame_skip_draws_;
             } else {
                 ++frame_.touch_skipped;
             }
@@ -8626,6 +8657,11 @@ private:
     FrameSkipCycle frame_skip_cycle_;
     bool skip_top_turn_ = false, skipped_top_draws_ = false, skip_top_picture_ = false;
     u32 top_source_ = 0, last_top_width_ = 0, last_top_height_ = 0;
+    std::array<u32, 9> frame_skip_topology_{};
+    std::string_view frame_skip_status_;
+    int frame_skip_logged_level_ = 0;
+    u64 frame_skip_turns_ = 0, frame_skip_selected_ = 0, frame_skip_pictures_ = 0;
+    u64 frame_skip_draws_ = 0, frame_skip_copies_ = 0, frame_skip_logged_turn_ = 0;
     u64 resident_completed_ = 0;
     std::unique_ptr<fragment::FragmentState> fragment_state_;
     std::unique_ptr<vertex::VertexLoader> loader_;
@@ -8899,6 +8935,7 @@ private:
     struct HeldScreen {
         u32 width = 0, height = 0;
         std::shared_ptr<const SharedScreenPicture> last;  // its last picture with nothing left out
+        std::shared_ptr<const SharedScreenPicture> complete;  // no missing draws, even small ones: safe to frame-skip
         u64 skipped_seen = 0;                             // skipped_big_draws_ at its previous transfer
         u64 small_seen = 0;                               // skipped_draws_ then
         u32 holds = 0;                                    // its pictures replaced by `last` in a row
@@ -8907,6 +8944,13 @@ private:
     };
     std::vector<HeldScreen> held_screens_;
     u64 held_pictures_ = 0, small_shown_ = 0;  // (counted for the log)
+
+    std::shared_ptr<const SharedScreenPicture> CompletePicture(u32 width, u32 height) const {
+        for (const HeldScreen& s : held_screens_) {
+            if (s.width == width && s.height == height) return s.complete;
+        }
+        return nullptr;
+    }
 
     void HoldIncomplete(ScaledScreen& entry, u32 width, u32 height) {
         static const bool on = [] { const char* v = std::getenv("MH4N_HOLD_INCOMPLETE"); return v == nullptr || *v != '0'; }();
@@ -8924,15 +8968,17 @@ private:
         const bool incomplete = skipped_big_draws_ != h->skipped_seen;
         // Explicit frame skipping holds a complete picture for the entire selected turn,
         // independent of the short timeout used for missing shaders. Never keep a partial one.
-        if (skip_top_picture_ && !last_transfer_touch_ && h->last != nullptr) {
-            entry.picture = h->last;
+        if (skip_top_picture_ && !last_transfer_touch_) {
+            entry.picture = h->complete;
             return;
         }
         h->skipped_seen = skipped_big_draws_;
+        const bool complete = skipped_draws_ == h->small_seen;
         if (!incomplete && skipped_draws_ != h->small_seen && small_shown_++ % 64 == 0) {
             MH4N_LOG(Info, kLog, "a picture with only small draws left out is shown ({} so far)", small_shown_);
         }
         h->small_seen = skipped_draws_;
+        if (complete && !incomplete) h->complete = entry.picture;
         if (on && incomplete && h->last != nullptr && !h->expired) {
             const u64 now_us = static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                                     std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -8997,7 +9043,10 @@ void SetTextOutline(bool on) {
 }
 
 void SetFrameSkip(int frames) {
-    g_frame_skip.store(std::clamp(frames, 0, 3), std::memory_order_relaxed);
+    const int requested = std::clamp(frames, 0, 3);
+    if (g_frame_skip.exchange(requested, std::memory_order_relaxed) != requested) {
+        MH4N_LOG(Info, kLog, "frame skip requested: {}", requested);
+    }
 }
 
 bool Ps1Geometry() {

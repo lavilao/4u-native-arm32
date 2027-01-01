@@ -57,14 +57,15 @@ La biblioteca Android conserva el identificador `56e7017a868192b1`. No se cambia
 el recompilador, su runtime, los hooks ni el ABI; basta con actualizar el APK.
 La compilación del APK y las pruebas C++ se ejecutan exclusivamente en GitHub.
 
-* **Vértices residentes:** ARM32 reserva 4 MiB delante del ring de vértices y
+* **Vértices residentes (opt-in):** `MH4N_VERTEX_CACHE_MB=4` reserva 4 MiB delante del ring de vértices y
   otros 4 MiB para su copia de comprobación en CPU. Los buffers contiguos de
   al menos 256 bytes se reutilizan, también en los dibujos con fix-up pull.
   Se comparan todos sus bytes antes de cada uso: una escritura guest sin flush
   también se detecta. Las páginas conservan las versiones que siguen en uso
   por la GPU; una caché llena vuelve al streaming, sin esperar ni sobrescribirlas.
   No se guardan resultados de sombreado ni se elimina el fix-up de quaterniones.
-  `MH4N_VERTEX_CACHE_MB=0` recupera la ruta anterior; acepta 0–16 MiB.
+  El valor predeterminado es 0; acepta 0–16 MiB. Las altas añaden una copia de
+  comprobación y no se ha medido una mejora en el teléfono.
   Los contadores son `vertex_cache_hits`, `vertex_cache_misses` (altas admitidas)
   y `vertex_cache_saved_bytes`. La comparación cuesta CPU: medir la ganancia,
   especialmente en escenas con geometría que cambia en cada cuadro.
@@ -77,13 +78,25 @@ La compilación del APK y las pruebas C++ se ejecutan exclusivamente en GitHub.
   `MH4U_POWERVR_LIST=0` recupera el modo anterior sin manifiesto.
   Se reutilizan las cachés existentes; el primer arranque todavía aprende las
   claves que no habían sido guardadas. Las escenas nuevas aún pueden pausar.
-  El blob del driver se guarda al cerrar, sin lecturas concurrentes durante
-  el render; el manifiesto y SPIR-V sí se guardan periódicamente.
-* **Precisión de colores:** PowerVR ARM32 permite `mediump` en las variables
+  El blob del driver se captura en el hilo del renderer al pausar por menú o
+  segundo plano, y al cerrar. El escritor recibe bytes y no llama Vulkan en
+  paralelo. Así no depende solamente de un destructor que Android puede no
+  ejecutar. El manifiesto y SPIR-V se guardan periódicamente.
+* **Precisión de colores (opt-in):** `MH4N_FRAGMENT_MEDIUMP=1` permite `mediump` en las variables
   de color del combinador. Coordenadas, profundidad, tablas y cálculo de índices
   mantienen su precisión. Es RelaxedPrecision de SPIR-V: no garantiza que el
   driver elija FP16 ni que duplique la velocidad. Revisar diferencias de color
-  y alpha test en el teléfono; `MH4N_FRAGMENT_MEDIUMP=0` vuelve a highp.
+  y alpha test en el teléfono. Highp es el valor predeterminado y su texto GLSL
+  vuelve a ser idéntico al anterior a este experimento: incluso añadir una macro
+  vacía cambia el hash de la caché SPIR-V y obliga a repetir compilaciones.
+* **Memoria del ring de vértices:** Android ARM32 PowerVR integrado prefiere
+  un tipo visible y cacheado por CPU para vértices/índices solo si el dispositivo
+  realmente lo ofrece. Uniforms, tablas y staging conservan su política anterior.
+  Si falla la asignación se reintenta con el heap de upload. Las líneas `rhi: ring`
+  indican tipo de memoria, coherencia, caché y fallback reales.
+  `MH4N_RING_MEMORY=device` recupera upload; `host` fuerza el experimento
+  para los rings que no son staging. La ganancia de CPU y el coste de flush
+  no coherente siguen pendientes de comparar en el teléfono.
 
 Las pruebas nuevas comprueban cambios guest sin flush, padding, agotamiento,
 reciclaje y extensión de vida de páginas al reutilizarlas; prefijo del ring
@@ -111,7 +124,8 @@ puede añadir a la misma línea `env=`:
 MH4N_VERTEX_CACHE_MB=0 MH4N_FRAGMENT_MEDIUMP=0 MH4U_POWERVR_LIST=0
 ```
 
-Quitar esas tres asignaciones vuelve a activar los nuevos valores automáticos.
+Quitar esas tres asignaciones conserva highp y streaming de vértices por defecto,
+y vuelve a activar la precarga serial del manifiesto.
 
 
 ## Salto de cuadros opcional
@@ -130,7 +144,13 @@ durante los turnos omitidos, sin el timeout del mecanismo de shaders pendientes.
 El render conserva los dirty flags de registros, shaders, uniforms y tablas de
 los dibujos omitidos para el siguiente dibujo ejecutado. Al cambiar el nivel
 se reinicia el ciclo dibujando un turno. Los contadores frames_skipped y
-frame_skip_draws permiten comprobar que realmente omite trabajo. Se mantiene
+frame_skip_draws permiten comprobar que realmente omite trabajo;
+frame_skip_copies_avoided cuenta las copias de presentación ahorradas. El log
+informa sin variables extra si espera una imagen completa o un target compatible,
+y muestra totales de trabajo omitido de forma espaciada. El source se toma de la
+transferencia que realmente seleccionó el target más reciente y compatible,
+y la imagen completa se reutiliza antes de asignar o dibujar una copia upright.
+Cambios de tamaño, formato o topología reinician el ciclo. Se mantiene
 el render de targets auxiliares; efectos que reutilicen el target principal
 pueden necesitar desactivar esta opción. Requiere prueba visual en el teléfono.
 
@@ -138,3 +158,19 @@ El fallo de pruebas de 7f3c432 era una comparación imposible en el diagnóstico
 TEV existente: la máscara descartaba un nibble que la comparación exigía distinto
 de cero. Se corrige para buscar 0eef0e?f, conforme al texto del diagnóstico.
 El APK de ese commit sí terminó correctamente; falló el job de regresiones.
+
+## Resultado del teléfono y siguiente medición
+
+La prueba del usuario con Vulkan y salto 1–2 sigue por debajo de 20 FPS, con
+cámara lenta y pausas peores al cargar modelos o áreas. No hay una mejora de
+FPS validada. Los cambios de precisión invalidaban los shaders ya calientes y
+guardar el blob solo en el destructor podía perder compilaciones entre sesiones.
+Ambas regresiones se corrigen; una escena nunca vista todavía puede compilar
+pipelines de forma síncrona en este driver.
+
+La investigación de capacidades y los límites de la evidencia están en
+[Redmi 9A Vulkan](redmi-9a-vulkan.md). Para validar 30 FPS reales, medir la misma
+escena con salto desactivado: el trabajo debe entrar sostenidamente en 33.3 ms.
+Con salto, medir por separado velocidad del juego e imágenes distintas, además
+de pausas al entrar por primera y segunda vez en un área. El contador de FPS
+del HUD cuenta avances de game_frame, también cuando se repite la imagen.

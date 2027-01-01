@@ -530,6 +530,65 @@ TEST_CASE("pipeline/serial_warmup_restores_pipelines_on_the_caller_with_no_compi
     for (const auto id : fake.threads) CHECK(id == std::this_thread::get_id());
 }
 
+TEST_CASE("pipeline/a_serial_driver_cache_checkpoint_persists_before_destruction_and_skips_unchanged_builds") {
+    auto backend = test::RequireBackend();
+    if (!backend) return;
+    TempDir dir;
+    auto options = NoFiles();
+    options.folder = dir.path;
+    options.background = false;
+    options.serial_warm = true;
+    options.save_seconds = 3600;  // a checkpoint must wake the saver instead of waiting for its normal turn
+    FakeHost fake;
+    native::ProviderHost host = fake.Host();
+    host.backend = backend;
+    auto provider = pipeline::MakeCachingProvider(host, options);
+    REQUIRE(provider != nullptr);
+    provider->Checkpoint(true);
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 0);
+    REQUIRE(provider->Lookup(SpecialisedKey(1)).ok());
+    provider->Checkpoint();  // within the interval: leave the new build dirty
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 0);
+    provider->Checkpoint(true);  // pause/background bypasses that interval
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 1);
+    const auto wait_for_writes = [&](u64 count) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (pipeline::StatsOf(*provider)->driver_blob_writes < count && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return pipeline::StatsOf(*provider)->driver_blob_writes;
+    };
+    REQUIRE(wait_for_writes(1) == 1);
+    // A valid cache can contain only its 32-byte header on a driver with no pipelines compiled in this test. The
+    // fake build avoids a graphics pipeline: this checks snapshot transport and persistence, not driver compilation.
+    bool found = false;
+    for (const auto& entry : stdfs::directory_iterator(dir.path)) {
+        if (entry.path().filename().string().rfind("driver-", 0) != 0) continue;
+        const auto bytes = pipeline::ReadBytes(entry.path());
+        REQUIRE(bytes.has_value());
+        CHECK(bytes->size() >= 32);
+        CHECK(*bytes == backend->SavePipelineCache());
+        found = true;
+    }
+    REQUIRE(found);  // the provider is still alive: persistence cannot depend on its destructor
+    provider->Checkpoint(true);
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 1);
+    REQUIRE(provider->Lookup(SpecialisedKey(2)).ok());
+    provider->Checkpoint();
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 1);
+    provider->Checkpoint(true);
+    CHECK(pipeline::StatsOf(*provider)->driver_checkpoints == 2);
+    REQUIRE(wait_for_writes(2) == 2);
+    auto second = test::RequireBackend();
+    if (!second) return;
+    FakeHost restored;
+    native::ProviderHost next_host = restored.Host();
+    next_host.backend = second;
+    auto next = pipeline::MakeCachingProvider(next_host, options);
+    REQUIRE(next != nullptr);
+    CHECK(pipeline::StatsOf(*next)->driver_blob_loaded);
+}
+
 // (1.0.2, T27) The list compiled at start keeps its list_max most used keys and lets the others go; a start after a
 // session that ended inside a fallback's build (its file) builds no fallback ahead, and the file goes once one is built.
 TEST_CASE("pipeline/the_list_keeps_its_most_used_keys_and_a_fallback_cut_short_is_not_built_ahead_again") {

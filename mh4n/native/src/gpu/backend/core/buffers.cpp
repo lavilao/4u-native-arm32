@@ -10,6 +10,7 @@
 
 #include "gpu/backend/core/impl.h"
 #include "gpu/backend/core/ring_alloc.h"
+#include "gpu/backend/core/ring_memory.h"
 #include "mh4n/log.h"
 
 namespace mh4n::gpu::rhi {
@@ -354,16 +355,28 @@ Result<void> Ring::Commit(u64 size) {
     return Result<void>{};
 }
 
-// Where a ring that the GPU reads from (vertices, uniforms, tables: not a copy's source) lives. MH4N_RING_MEMORY=host:
-// the host's cached memory, read by the GPU across the bus at its draws; else (device, the default) the memory the
-// driver offers for uploads, which on a discrete card with a resizable BAR is the card's own: the renderer's writes of a
-// draw's vertices and uniforms there go across the bus as they are made.
-static bool RingInHostMemory(BufferUsage usage) {
-    static const bool host = [] {
-        const char* v = std::getenv("MH4N_RING_MEMORY");
-        return v != nullptr && std::string_view(v) == "host";
-    }();
-    return host && !HasUsage(usage, BufferUsage::Transfer);
+// The CPU writes vertex/index data directly into its ring. The upload heap prefers uncached memory; on an ARM32
+// PowerVR integrated GPU, prefer cached memory for this data when the physical device actually has it. VMA's random
+// host-access choice still falls back to another compatible host-visible type. Uniforms, tables and copy sources
+// keep the upload path: frequent small writes can cost more to flush when the cached type is not coherent.
+// MH4N_RING_MEMORY=host|device overrides the preference on any device.
+static bool RingInHostMemory(const Backend::Impl& backend, BufferUsage usage) {
+    core::RingMemoryDevice device;
+#if defined(__ANDROID__) && defined(__arm__) && !defined(__aarch64__)
+    device.android_arm32 = true;
+#endif
+    const VkPhysicalDeviceProperties* properties = nullptr;
+    vmaGetPhysicalDeviceProperties(backend.device->allocator, &properties);
+    device.vendor_id = properties->vendorID;
+    device.integrated = properties->deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    vmaGetMemoryProperties(backend.device->allocator, &memory);
+    constexpr VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    for (u32 i = 0; i < memory->memoryTypeCount; ++i) {
+        device.has_cached_host_memory |= (memory->memoryTypes[i].propertyFlags & wanted) == wanted;
+    }
+    const char* environment = std::getenv("MH4N_RING_MEMORY");
+    return core::PreferCachedRingMemory(usage, environment != nullptr ? environment : "", device);
 }
 
 Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, std::string name, u64 prefix_size) {
@@ -375,12 +388,29 @@ Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, s
     desc.heap = Heap::Upload;
     desc.usage = usage;
     desc.name = std::move(name);
-    t_ring_in_host_memory = RingInHostMemory(usage);
+    const bool prefer_cached = RingInHostMemory(*impl_, usage);
+    t_ring_in_host_memory = prefer_cached;
     Result<std::shared_ptr<Buffer>> buffer = CreateBuffer(desc);
     t_ring_in_host_memory = false;
+    bool upload_fallback = false;
+    if (!buffer.ok() && prefer_cached) {
+        MH4N_LOG(Warning, "RHI", "rhi: ring \"{}\": cached allocation failed ({}); retrying the upload heap",
+                 desc.name, buffer.error());
+        buffer = CreateBuffer(desc);
+        upload_fallback = true;
+    }
     if (!buffer.ok()) {
         return Error{buffer.error()};
     }
+    const ::plume::VulkanBuffer* allocated = (*buffer)->impl().vulkan();
+    VkMemoryPropertyFlags flags = 0;
+    vmaGetAllocationMemoryProperties(impl_->device->allocator, allocated->allocation, &flags);
+    MH4N_LOG(Info, "RHI",
+             "rhi: ring \"{}\": {} bytes, cached preference={}, upload fallback={}, memory type {} flags {:#x} "
+             "(cached={} coherent={} device local={})",
+             desc.name, desc.size, prefer_cached, upload_fallback, allocated->allocationInfo.memoryType, flags,
+             (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0, (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0,
+             (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0);
     auto impl = std::make_unique<Ring::Impl>();
     impl->state = std::make_shared<RingState>(impl_, *buffer, size, prefix_size);
     return std::make_unique<Ring>(std::move(impl));

@@ -31,7 +31,9 @@
 //   - The SPIR-V store: the builder's glslang output by the hash of the GLSL text (vertex and fragment stages), so the
 //     list compiles at start without glslang. Entries not asked for in a run are dropped when the store grows past a cap.
 //   - The files are written every `save_seconds` when something changed, and when the provider goes away (the renderer
-//     is destroyed at the end of a run). Each is written whole and renamed into place.
+//     is destroyed at the end of a run). In serial_warm mode only the renderer may snapshot the driver's cache:
+//     Checkpoint at a quiet/pause boundary hands its bytes to the saver, which writes them immediately without Vulkan.
+//     Each file is written whole and renamed into place.
 //
 // FILES, in `<--pipeline-dir>` or else `<--user>/cache/pipelines/` (none without either; the folder is made when the user
 // folder exists): `keys.bin` (the list), `vertex.bin` (the vertex sources), `spirv.bin` (the SPIR-V),
@@ -110,6 +112,7 @@ struct CachingStats {
     u64 async_builds = 0, sync_builds = 0, sync_waits = 0, failures = 0;
     double async_ms = 0.0, sync_ms = 0.0;
     u64 saves = 0;
+    u64 driver_checkpoints = 0, driver_checkpoint_us = 0, driver_blob_writes = 0;
     bool driver_blob_loaded = false;
 };
 

@@ -85,6 +85,10 @@ public:
     // colour buffer and before it builds a frame's screens.
     virtual void WriteBackColorBuffers() {}
 
+    // Persist renderer caches while the app is paused. Wrappers forward this to the owning
+    // renderer thread; it must not issue Vulkan calls from a lifecycle or file-writer thread.
+    virtual void SaveCaches() {}
+
     // Named counters for the frame that just ended (draws through the ubershader, HD textures
     // ready, ...). Reading them resets them. The player prints each name as a column.
     virtual std::vector<Counter> TakeFrameCounters() {

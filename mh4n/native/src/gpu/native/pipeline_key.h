@@ -281,6 +281,11 @@ public:
     // A key a big draw waits for (one whose picture is held meanwhile): built before the other keys queued.
     virtual void Hurry(const PipelineKey& key) { (void)key; }
 
+    // Called by the renderer at a quiet boundary, with no concurrent rendering or pipeline builds. A provider that
+    // cannot read its driver's cache on a saver thread can snapshot it here, then write the bytes on that thread.
+    // force bypasses the normal checkpoint interval (for a pause/background request); unchanged caches stay skipped.
+    virtual void Checkpoint(bool force = false) { (void)force; }
+
     virtual ProviderCounters Counters() const = 0;
     // The frame counters (`pipeline_sync_builds`, `pipeline_forced_uber`, ...) since the last call; reading resets them.
     virtual std::vector<FrameCounter> TakeFrameCounters() = 0;

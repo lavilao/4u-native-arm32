@@ -609,9 +609,12 @@ Result<std::shared_ptr<Backend>> CreateBackend(std::shared_ptr<Instance> instanc
         extensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     }
     extras.optionalExtensions = extensions;
-    // (timeline semaphores only on Vulkan 1.2: plume enables them as core, without VK_KHR_timeline_semaphore, so on a 1.1
-    // driver vkGetSemaphoreCounterValue was null, a crash at the first frame on an Adreno 730 (4u-native issue #1); 1.1 uses fences)
-    extras.timelineSemaphore = !mask.Has(Cap::Timeline) && probe.caps.api_version >= MakeApi(1, 2);
+    // Core commands are limited by both the instance's negotiated version and the physical device.
+    // A 1.1 instance on a newer GPU still has no core 1.2 timeline entry points; its submissions use
+    // fences. A successfully negotiated 1.2 instance keeps timelines on devices that support them.
+    const u32 device_api = std::min(probe.caps.api_version, interface->appInfo.apiVersion);
+    extras.timelineSemaphore = !mask.Has(Cap::Timeline) && probe.caps.timeline && device_api >= MakeApi(1, 2) &&
+                               vkGetSemaphoreCounterValue != nullptr && vkWaitSemaphores != nullptr;
     // The allocator's blocks (plume patch 18): 32 MiB, not VMA's 256. A memory type's blocks then grow by 4, 8, 16 and
     // 32 MiB, not 32, 64, 128 and 256, and a phone holds a block whole however little of it is used (the Moto at 3x held
     // 256 MB of blocks for 120 MB of allocations). MH4N_VMA_BLOCK_MB=<n> another size, 0 VMA's own.
@@ -715,7 +718,7 @@ Result<std::shared_ptr<Backend>> CreateBackend(std::shared_ptr<Instance> instanc
         const char* env = std::getenv("MH4N_SPIRV");
         const bool v13 = env != nullptr && std::string(env) == "1.3"   ? true
                          : env != nullptr && std::string(env) == "1.5" ? false
-                                                                       : c.api_version < MakeApi(1, 2);
+                                                                       : device_api < MakeApi(1, 2);
         gpu::g_spirv_1_3.store(v13, std::memory_order_relaxed);
         MH4N_LOG(Info, "RHI", "rhi: shaders compiled to SPIR-V {} (Vulkan {})", v13 ? "1.3" : "1.5", v13 ? "1.1" : "1.2");
     }

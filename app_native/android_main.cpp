@@ -1234,6 +1234,9 @@ int main(int argc, char* argv[]) {
                 if (auto* rt = g_runtime.load(); rt != nullptr && app_setting_bool("Interface", "PauseInBackground", true)) {
                     rt->Clock().Pause();
                     paused_in_background = true;
+                    if (auto* queue = mh4n::gpu::FindGpu<mh4n::gpu::queue::QueueGpu>(rt->Interfaces().gpu)) {
+                        queue->SaveCaches();
+                    }
                 }
                 break;
             case SDL_EVENT_DID_ENTER_FOREGROUND:
@@ -1309,6 +1312,9 @@ int main(int argc, char* argv[]) {
             if (want && !paused_for_menu) {
                 rt->Clock().Pause();
                 paused_for_menu = true;
+                if (auto* queue = mh4n::gpu::FindGpu<mh4n::gpu::queue::QueueGpu>(rt->Interfaces().gpu)) {
+                    queue->SaveCaches();
+                }
                 if ((!touch_editing() || !said_in_editor) && !touch_hud_size_recent()) {
                     Logf("the game waits while the menu is open");
                     std::fprintf(stderr, "[app] %s: the game waits while the menu is open\n", diag_clock());  // (1.0.1: in log.txt too)

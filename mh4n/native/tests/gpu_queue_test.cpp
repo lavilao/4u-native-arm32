@@ -344,6 +344,7 @@ public:
         return std::vector<RegisterWrite>{{0x10, 0xF, 0x1234}};
     }
     void WriteBackColorBuffers() override { s_.Add("WriteBackColorBuffers"); }
+    void SaveCaches() override { s_.Add("SaveCaches"); }
     std::vector<Counter> TakeFrameCounters() override {
         s_.NoteThread();
         return {{"draws", s_.draws.exchange(0)}};
@@ -902,12 +903,28 @@ TEST_CASE("queue/a_wrapped_gpu_without_the_debug_interface_gives_the_defaults") 
     q.LoadInitState(InitState{});
     CHECK_FALSE(q.TakeRegisterWrites().has_value());
     q.WriteBackColorBuffers();
+    q.SaveCaches();
     q.VBlank(0);
     q.WaitIdle();
     const std::vector<Counter> counters = q.TakeFrameCounters();
     CHECK(Find(counters, "translate_us").name == "translate_us"); // only the wrapper's own
     CHECK(counters.size() == 3);
     CHECK_FALSE(q.TakeFrameGpuTimeNs().has_value());
+}
+
+TEST_CASE("queue/cache_saves_do_not_wait_for_busy_rendering_and_run_in_order_on_its_thread") {
+    WATCHDOG();
+    Rig rig;
+    QueueGpu& q = rig.q();
+    q.Execute(Cmd(kGated, 0, 0, 7));
+    rig.script.entered.Wait();
+    q.SaveCaches();  // returns while the earlier render command is still blocked
+    CHECK(rig.script.Events() == std::vector<std::string>{"Execute 7"});
+    rig.script.gate.Signal();
+    q.WaitIdle();
+    const std::vector<std::string> expected = {"Execute 7", "SaveCaches"};
+    CHECK(rig.script.Events() == expected);
+    CHECK(rig.script.Threads() == std::set<std::thread::id>{q.RendererThread()});
 }
 
 // ---- lockstep and the registered wrapper

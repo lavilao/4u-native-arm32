@@ -30,6 +30,7 @@
 #include "gpu/backend/core/impl.h"
 #include "gpu/backend/core/policy.h"
 #include "gpu/backend/core/ring_alloc.h"
+#include "gpu/backend/core/ring_memory.h"
 #include "gpu/backend/core/to_plume.h"
 #include "gpu/backend/driver_hooks.h"
 #include "mh4n/log.h"
@@ -79,6 +80,34 @@ struct ScopedEnv {
         SetEnv(n, value);
     }
     ~ScopedEnv() { SetEnv(name.c_str(), had ? old.c_str() : nullptr); }
+};
+
+// A real loader whose instance creation accepts only 1.1, as on the ARM32 PowerVR driver.
+// Advertising 1.2 exercises the incompatible-driver retry without requiring that phone in CI.
+struct Vulkan11Loader {
+    static inline PFN_vkGetInstanceProcAddr system = nullptr;
+    static inline PFN_vkCreateInstance create = nullptr;
+    static inline u32 advertised = VK_API_VERSION_1_1;
+    static inline std::vector<u32> attempts;
+    static VKAPI_ATTR VkResult VKAPI_CALL EnumerateVersion(u32* version) {
+        *version = advertised;
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL Create(const VkInstanceCreateInfo* info,
+                                                const VkAllocationCallbacks* allocator, VkInstance* instance) {
+        attempts.push_back(info->pApplicationInfo->apiVersion);
+        if (attempts.back() > VK_API_VERSION_1_1) return VK_ERROR_INCOMPATIBLE_DRIVER;
+        return create(info, allocator, instance);
+    }
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Get(VkInstance instance, const char* name) {
+        if (instance == VK_NULL_HANDLE && std::strcmp(name, "vkEnumerateInstanceVersion") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&EnumerateVersion);
+        }
+        if (instance == VK_NULL_HANDLE && std::strcmp(name, "vkCreateInstance") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&Create);
+        }
+        return system(instance, name);
+    }
 };
 
 // Captures the log lines of the running case.
@@ -746,6 +775,31 @@ TEST_CASE("to_plume/every_format_has_its_own_plume_format") {
 
 // ---- the ring's bookkeeping (no device) --------------------------------------------------------------------------
 
+TEST_CASE("ring_memory/cached_default_is_limited_to_arm32_powervr_and_staging_keeps_uploads") {
+    const core::RingMemoryDevice phone{true, 0x1010, true, true};
+    const BufferUsage draw = BufferUsage::Vertex | BufferUsage::Index | BufferUsage::Storage;
+    CHECK(core::PreferCachedRingMemory(draw, "", phone));
+    CHECK(core::PreferCachedRingMemory(BufferUsage::Index, "", phone));
+    CHECK_FALSE(core::PreferCachedRingMemory(draw, "device", phone));
+    CHECK_FALSE(core::PreferCachedRingMemory(draw, "unknown", phone));
+    for (const BufferUsage small_updates : {BufferUsage::Uniform, BufferUsage::Uniform | BufferUsage::Storage,
+                                            BufferUsage::Texel | BufferUsage::Storage, draw | BufferUsage::Uniform}) {
+        CHECK_FALSE(core::PreferCachedRingMemory(small_updates, "", phone));
+        CHECK(core::PreferCachedRingMemory(small_updates, "host", phone));
+    }
+    for (const core::RingMemoryDevice other : {core::RingMemoryDevice{false, 0x1010, true, true},
+                                              core::RingMemoryDevice{true, 0x13B5, true, true},
+                                              core::RingMemoryDevice{true, 0x1010, false, true},
+                                              core::RingMemoryDevice{true, 0x1010, true, false}}) {
+        CHECK_FALSE(core::PreferCachedRingMemory(draw, "", other));
+        CHECK(core::PreferCachedRingMemory(draw, "host", other));
+    }
+    for (const std::string_view override_text : {"", "host", "device"}) {
+        CHECK_FALSE(core::PreferCachedRingMemory(BufferUsage::Transfer, override_text, phone));
+        CHECK_FALSE(core::PreferCachedRingMemory(draw | BufferUsage::Transfer, override_text, phone));
+    }
+}
+
 TEST_CASE("ring_alloc/wraps_and_reuses_only_after_the_value_has_passed") {
     using core::RingAllocator;
     RingAllocator ring(256);
@@ -926,6 +980,42 @@ TEST_CASE("driver_hooks/a_broken_loader_falls_back_to_the_system") {
     CHECK(*instance != nullptr);
 }
 
+TEST_CASE("instance/a_1_1_loader_or_driver_uses_fences_on_a_newer_physical_device") {
+    if (volkInitialize() != VK_SUCCESS) {
+        test::SkipOrFail("no Vulkan loader");
+        return;
+    }
+    Vulkan11Loader::system = vkGetInstanceProcAddr;
+    Vulkan11Loader::create = reinterpret_cast<PFN_vkCreateInstance>(
+        Vulkan11Loader::system(VK_NULL_HANDLE, "vkCreateInstance"));
+    REQUIRE(Vulkan11Loader::create != nullptr);
+    SUBCASE("loader advertises 1.1") { Vulkan11Loader::advertised = VK_API_VERSION_1_1; }
+    SUBCASE("loader advertises 1.2 but driver refuses it") { Vulkan11Loader::advertised = VK_API_VERSION_1_2; }
+    Vulkan11Loader::attempts.clear();
+    std::atomic<int> failed{0};
+    DriverHooks hooks;
+    hooks.loader = [] { return &Vulkan11Loader::Get; };
+    hooks.failed = [&](const std::string&) { ++failed; };
+    SetDriverHooks(hooks);
+    struct ResetHooks { ~ResetHooks() { SetDriverHooks({}); } } reset_hooks;
+    std::shared_ptr<Instance> instance = test::RequireInstance();
+    if (!instance) return;
+    CHECK(failed.load() == 0);  // the same loader succeeds; no switch to the system's instance
+    REQUIRE_FALSE(Vulkan11Loader::attempts.empty());
+    CHECK(Vulkan11Loader::attempts.front() == Vulkan11Loader::advertised);
+    CHECK(Vulkan11Loader::attempts.back() == VK_API_VERSION_1_1);
+    CHECK(Vulkan11Loader::attempts.size() == (Vulkan11Loader::advertised == VK_API_VERSION_1_2 ? 2 : 1));
+    CHECK(instance->impl().vulkan()->appInfo.apiVersion == VK_API_VERSION_1_1);
+    ScopedEnv no_mask("MH4N_RHI_MASK", nullptr);
+    std::shared_ptr<Backend> backend = test::RequireBackend({}, instance);
+    if (!backend) return;
+    CHECK_FALSE(backend->Caps().timeline);
+    CHECK_FALSE(backend->impl().device->getCapabilities().timelineSemaphore);
+    const TimelineValue value = backend->Submit(backend->BeginRecording());
+    backend->WaitIdle(value);
+    CHECK(backend->CompletedValue() >= value);
+}
+
 TEST_CASE("device/no_surface") {
     std::shared_ptr<Instance> instance = PlainInstance();
     if (!instance) return;
@@ -1048,7 +1138,8 @@ TEST_CASE("caps/agree_with_the_probes_live_lines") {
     CHECK(caps.bc7 == yes("BC7"));
     CHECK(caps.dynamic_rendering == yes("dynamicRendering"));
     CHECK(caps.pipeline_library == yes("graphicsPipelineLibrary"));
-    CHECK(caps.timeline == yes("timelineSemaphore"));
+    const u32 instance_api = backend->impl().instance->impl().vulkan()->appInfo.apiVersion;
+    CHECK(caps.timeline == (yes("timelineSemaphore") && instance_api >= VK_API_VERSION_1_2));
     CHECK(caps.geometry_shader == yes("geometryShader"));
     CHECK(caps.present_wait == (yes("presentId") && yes("presentWait")));
     // extended dynamic state 3's four blend bits, from the member names the probe read

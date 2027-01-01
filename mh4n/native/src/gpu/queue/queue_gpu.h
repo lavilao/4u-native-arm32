@@ -191,6 +191,8 @@ public:
     void LoadInitState(const InitState& state) override;
     std::optional<std::vector<RegisterWrite>> TakeRegisterWrites() override;
     void WriteBackColorBuffers() override;
+    // Queued without waiting in normal mode, including when the game's clock is paused.
+    void SaveCaches() override;
     std::vector<Counter> TakeFrameCounters() override;
     std::optional<u64> TakeFrameGpuTimeNs() override;
 

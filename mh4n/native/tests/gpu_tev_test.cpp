@@ -1891,6 +1891,12 @@ TEST_CASE("fragment/relaxed_colours_compile_without_lowering_coordinate_or_depth
     const auto precise = GenerateSpecialised(FragmentKey{}, profile, ShaderPass::Normal);
     REQUIRE_MESSAGE(precise.ok(), precise.error);
     CHECK(precise.spirv != specialised.spirv);
+    CHECK(precise.glsl.find("MH4N_COLOR") == std::string::npos);
+    CHECK(precise.glsl.find("vec4 combiner_output = vec4(0.0);") != std::string::npos);
+    CHECK(precise.glsl.find("vec4 next_combiner_buffer = tev_combiner_buffer_color;") != std::string::npos);
+    const auto precise_uber = GenerateUber(ShaderPass::Normal, profile);
+    REQUIRE_MESSAGE(precise_uber.ok(), precise_uber.error);
+    CHECK(precise_uber.glsl.find("MH4N_COLOR") == std::string::npos);
 }
 
 TEST_CASE("native/registered_with_its_option_and_makes_no_device_in_the_constructor") {

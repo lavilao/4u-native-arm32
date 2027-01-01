@@ -310,7 +310,16 @@ public:
         }
         Features(Point::Declarations);
         GenerateMain();
-        return std::move(e_.text());
+        std::string text = std::move(e_.text());
+        if (!profile_.relaxed_colors) {
+            // The SPIR-V store hashes the source text. Preserve the original highp source
+            // byte for byte so an opt-in precision experiment does not invalidate it.
+            constexpr std::string_view qualifier = "MH4N_COLOR ";
+            for (size_t at = text.find(qualifier); at != std::string::npos; at = text.find(qualifier, at)) {
+                text.erase(at, qualifier.size());
+            }
+        }
+        return text;
     }
 
 private:
@@ -345,7 +354,7 @@ private:
         e_.Raw("#extension GL_EXT_samplerless_texture_functions : enable\n");
         // Relax only bounded colours. Lowering the default float precision also lowers texture
         // coordinates, fog/LUT indices and depth, producing unrelated rendering errors.
-        e_.Raw(profile_.relaxed_colors ? "#define MH4N_COLOR mediump\n" : "#define MH4N_COLOR highp\n");
+        if (profile_.relaxed_colors) e_.Raw("#define MH4N_COLOR mediump\n");
         if (e_.pass() == ShaderPass::ShadowWrite && profile_.interlock) {
             // Azahar's DefineExtensions for the shadow write; the generator declares no pixel_interlock_* layout, and glslang
             // defaults to pixel_interlock_ordered (design 5.1).

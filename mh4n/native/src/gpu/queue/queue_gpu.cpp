@@ -472,6 +472,15 @@ void QueueGpu::WriteBackColorBuffers() {
     });
 }
 
+void QueueGpu::SaveCaches() {
+    Finished(Enqueue([this] {
+        ForwardTarget("SaveCaches");
+        if (Debug() != nullptr) {
+            Debug()->SaveCaches();
+        }
+    }));
+}
+
 std::vector<Counter> QueueGpu::TakeFrameCounters() {
     std::vector<Counter> counters;
     if (config_.lockstep) {

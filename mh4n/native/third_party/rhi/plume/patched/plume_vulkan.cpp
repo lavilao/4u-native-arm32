@@ -4565,7 +4565,7 @@ namespace plume {
         allocatorInfo.device = vk;
         allocatorInfo.pVulkanFunctions = &vmaFunctions;
         allocatorInfo.instance = renderInterface->instance;
-        allocatorInfo.vulkanApiVersion = renderInterface->appInfo.apiVersion;
+        allocatorInfo.vulkanApiVersion = std::min(renderInterface->appInfo.apiVersion, physicalDeviceProperties.apiVersion);
         allocatorInfo.preferredLargeHeapBlockSize = extras.allocatorBlockSize; // mh4n (patch 18): 0 is VMA's default
 
         res = vmaCreateAllocator(&allocatorInfo, &allocator);
@@ -5048,7 +5048,15 @@ namespace plume {
         appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
         appInfo.pEngineName = "plume";
         appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-        appInfo.apiVersion = VK_API_VERSION_1_1;
+        // mh4n (patch 26): keep core 1.2 commands on capable loaders, with the 1.1
+        // path for the PowerVR driver that refuses a newer instance.
+        uint32_t loaderVersion = VK_API_VERSION_1_1;
+        if (vkEnumerateInstanceVersion != nullptr) {
+            if (vkEnumerateInstanceVersion(&loaderVersion) != VK_SUCCESS) {
+                loaderVersion = VK_API_VERSION_1_1;
+            }
+        }
+        appInfo.apiVersion = loaderVersion >= VK_API_VERSION_1_2 ? VK_API_VERSION_1_2 : VK_API_VERSION_1_1;
 
         VkInstanceCreateInfo createInfo = {};
         createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -5184,6 +5192,10 @@ namespace plume {
 #   endif
         
         res = vkCreateInstance(&createInfo, nullptr, &instance);
+        if (res == VK_ERROR_INCOMPATIBLE_DRIVER && appInfo.apiVersion > VK_API_VERSION_1_1) {
+            appInfo.apiVersion = VK_API_VERSION_1_1;
+            res = vkCreateInstance(&createInfo, nullptr, &instance);
+        }
         if (res != VK_SUCCESS) {
             reportFailure(options.error, "vkCreateInstance failed with error code 0x%X.", res);
             return;

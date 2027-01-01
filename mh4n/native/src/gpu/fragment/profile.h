@@ -21,9 +21,8 @@ inline DeviceProfile ProfileOf(const rhi::Capabilities& caps) {
     profile.interlock = caps.interlock;
     profile.geometry_shader = caps.geometry_shader;
     profile.has_blend_minmax_factor = false;
-#if defined(__arm__) && !defined(__aarch64__)
-    profile.relaxed_colors = caps.vendor_id == 0x1010;  // PowerVR on ARM32
-#endif
+    // Keep the existing full-precision shaders and their warm driver cache by default.
+    // Relaxed colours remain an explicit experiment until measured on the device.
     if (const char* v = std::getenv("MH4N_FRAGMENT_MEDIUMP")) profile.relaxed_colors = *v == '1';
     return profile;
 }

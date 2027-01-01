@@ -1,7 +1,17 @@
 #include <doctest/doctest.h>
+
+#include <memory>
+#include <vector>
+
+#include "display_mem/display_mem.h"
 #include "gpu/native/frame_skip.h"
+#include "gpu/native/scaled_screens.h"
+#include "gpu/native/screen_transfer_source.h"
+#include "gpu_capture/capture_host.h"
 
 using mh4n::gpu::native::FrameSkipCycle;
+using mh4n::gpu::native::ScreenTransferSource;
+using namespace mh4n;
 
 TEST_CASE("frame_skip/each_level_renders_one_then_skips_the_requested_turns") {
     for (int level = 0; level <= 3; ++level) {
@@ -26,4 +36,155 @@ TEST_CASE("frame_skip/setting_changes_and_lost_pictures_restart_with_a_complete_
     CHECK_FALSE(cycle.Next(99, true));
     for (int i = 0; i < 3; ++i) CHECK(cycle.Next(99, true));
     CHECK_FALSE(cycle.Next(99, true));
+}
+
+TEST_CASE("frame_skip/a_screen_source_change_restarts_with_a_rendered_turn") {
+    FrameSkipCycle cycle;
+    CHECK_FALSE(cycle.Next(3, true));
+    CHECK(cycle.Next(3, true));
+    cycle.Reset();  // a source size, format, scale or transfer-layout change
+    CHECK_FALSE(cycle.Next(3, true));
+    for (int i = 0; i < 3; ++i) CHECK(cycle.Next(3, true));
+    CHECK_FALSE(cycle.Next(3, true));
+}
+
+TEST_CASE("frame_skip/the_actual_transfer_selects_a_matching_newest_source_among_overlapping_targets") {
+    constexpr u32 input = 0x20010000, bytes = 240 * 1024 * 4;
+    ScreenTransferSource selected(input, 240, 400, 0, 1);
+    ScreenTransferSource::Candidate candidate{input, bytes, 256, 1024, 1, 0, 4, false, false, 100};
+    CHECK_FALSE(selected.Consider(candidate));  // first containing target has the wrong width
+    candidate.width = 240;
+    candidate.stale = true;
+    CHECK_FALSE(selected.Consider(candidate));
+    CHECK(selected.SawStale());
+    candidate.stale = false;
+    candidate.drawn = 5;
+    REQUIRE(selected.Consider(candidate));
+    REQUIRE(selected.Row().has_value());
+    CHECK(*selected.Row() == 0);
+    candidate.address = input - 240 * 4 * 8;
+    candidate.drawn = 6;
+    REQUIRE(selected.Consider(candidate));  // newest matching target, transfer starts inside it
+    CHECK(*selected.Row() == 8);
+    candidate.address = input;
+    candidate.drawn = 4;
+    CHECK_FALSE(selected.Consider(candidate));
+    CHECK(*selected.Row() == 8);
+}
+
+TEST_CASE("frame_skip/source_matching_checks_format_scale_alignment_and_available_rows") {
+    constexpr u32 input = 0x20010000;
+    const ScreenTransferSource::Candidate valid{input, 240 * 512 * 4, 240, 512, 1, 0, 4, false, false, 5};
+    for (int invalid = 0; invalid < 7; ++invalid) {
+        ScreenTransferSource selected(input, 240, 400, 0, 1);
+        auto candidate = valid;
+        switch (invalid) {
+        case 0: candidate.format = 1; break;
+        case 1: candidate.scale = 2; break;
+        case 2: candidate.address -= 4; break;
+        case 3: candidate.height = 399; break;
+        case 4: candidate.depth = true; break;
+        case 5: candidate.bytes = 0; break;
+        case 6: candidate.bytes_per_pixel = 0; break;
+        }
+        CHECK_FALSE(selected.Consider(candidate));
+        CHECK_FALSE(selected.Row().has_value());
+        CHECK(selected.Consider(valid));
+    }
+}
+
+namespace {
+class TestPicture final : public present::SharedPicture {
+public:
+    explicit TestPicture(u64 id) : id_(id) {}
+    void* HardwareBuffer() const override { return nullptr; }
+    u64 BufferId() const override { return id_; }
+    u32 BufferWidth() const override { return 2; }
+    u32 BufferHeight() const override { return 2; }
+    bool Ready() const override { return true; }
+    int TakeSyncFd() const override { return -1; }
+    bool WaitReady(u64) const override { return true; }
+private:
+    u64 id_;
+};
+
+class ScreenGpu final : public gpu::Gpu, public gpu::ScaledScreens {
+public:
+    bool repeat = false;
+    unsigned reads = 0;
+    std::shared_ptr<const present::SharedPicture> picture = std::make_shared<TestPicture>(1);
+    void Execute(const gpu::GxCommand&) override {}
+    void WriteReg(u32, u32) override {}
+    u32 ReadReg(u32) override { return 0; }
+    void SetBufferSwap(u32, const gpu::FrameBufferInfo&) override {}
+    void SetColorFill(u32) override {}
+    void FlushRegion(u32, u32) override {}
+    void InvalidateRegion(u32, u32) override {}
+    void VBlank(u32) override {}
+    u32 ScreenScale() const override { return 1; }
+    bool HasScreens() const override { return true; }
+    bool RepeatTopScreen() const override { return repeat; }
+    void PrepareMemory(u32, u32) override {}
+    ScreenRead ReadScaledScreen(u32, u32, u32, u32, std::vector<u8>&, bool, u64*) override { return ScreenRead::None; }
+    ScreenRead ReadSharedScreen(u32, u32, u32, u32, SharedScreen& out) override {
+        ++reads;
+        out.picture = picture;
+        out.region = {0, 0, 2, 2};
+        out.sequence = reads;
+        return ScreenRead::Ready;
+    }
+};
+
+class ScreenCollector final : public present::ScreenSink {
+public:
+    std::vector<present::DisplayFrame> frames;
+    bool WantsSharedPictures() const override { return true; }
+    bool ScreenHidden(u32 screen) const override { return screen == 1; }
+    void Publish(const present::DisplayFrame& frame) override { frames.push_back(frame); }
+};
+}  // namespace
+
+TEST_CASE("frame_skip/repeated_top_pictures_keep_the_complete_image_while_game_frames_advance") {
+    gpu_capture::CaptureHost host;
+    auto inner = std::make_unique<ScreenGpu>();
+    ScreenGpu* source = inner.get();
+    display_mem::DisplayMemGpu display(host, std::move(inner));
+    // Two rows of two RGBA8 pixels in the top framebuffer. The fake renderer
+    // supplies shared pictures, so no Vulkan device or Android buffer is needed.
+    constexpr u32 gpu_base = 0x1EF00000;
+    display.WriteReg(gpu_base + 4 * 0x117, (2u << 16) | 2u);
+    display.WriteReg(gpu_base + 4 * 0x11A, 0x18000000);
+    display.WriteReg(gpu_base + 4 * 0x124, 8);
+    auto link = std::make_shared<display_mem::RuntimeLink>();
+    display.Attach(link);
+    ScreenCollector sink;
+    display.AddScreenSink(&sink);
+    link->game_frame = 1;
+    display.VBlank(0);
+    REQUIRE(sink.frames.size() == 1);
+    REQUIRE(sink.frames.back().top.has_value());
+    const auto complete = sink.frames.back().top->shared;
+    REQUIRE(complete != nullptr);
+    CHECK(source->reads == 1);
+
+    source->repeat = true;
+    source->picture = std::make_shared<TestPicture>(2);  // an intentionally incomplete turn
+    for (u32 frame = 2; frame <= 4; ++frame) {
+        link->game_frame = frame;
+        display.VBlank(0);
+        REQUIRE(sink.frames.back().top.has_value());
+        CHECK(sink.frames.back().top->shared == complete);
+        CHECK(sink.frames.back().game_frame == frame);
+        CHECK(source->reads == 1);  // no read/copy of the skipped turn
+    }
+
+    source->repeat = false;
+    source->picture = std::make_shared<TestPicture>(3);
+    link->game_frame = 5;
+    display.VBlank(0);
+    REQUIRE(sink.frames.back().top.has_value());
+    CHECK(sink.frames.back().top->shared == source->picture);
+    CHECK(sink.frames.back().top->shared != complete);
+    CHECK(source->reads == 2);
+    display.RemoveScreenSink(&sink);
 }

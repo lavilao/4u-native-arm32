@@ -7,6 +7,8 @@ namespace mh4n::gpu::native {
 // the previous picture always restart with a rendered turn. No emulated timing is changed.
 class FrameSkipCycle {
 public:
+    void Reset() { remaining_ = 0; }
+
     bool Next(int requested, bool available) {
         const int level = std::clamp(requested, 0, 3);
         if (!available || level != level_) remaining_ = 0;

@@ -237,6 +237,7 @@ public:
     native::PipelineReadiness Prepare(const PipelineKey& key, const PipelineKey& fallback) override;
     void ReportMiss(const PipelineKey& key, std::string_view reason) override;
     void Hurry(const PipelineKey& key) override;
+    void Checkpoint(bool force) override;
     native::ProviderCounters Counters() const override;
     std::vector<native::FrameCounter> TakeFrameCounters() override;
 
@@ -331,6 +332,9 @@ private:
     bool stop_ = false;
     bool list_dirty_ = false;
     u64 built_since_blob_ = 0;
+    std::vector<u8> pending_driver_blob_;  // snapshotted on the renderer; the saver only writes these bytes
+    bool save_requested_ = false;
+    Clock::time_point last_driver_checkpoint_ = Clock::now();
     bool precompile_reported_ = true;
     u64 precompile_failures_ = 0;  // keys of the list the driver refused (the line "the list is compiled")
     native::ProviderCounters total_;
@@ -794,6 +798,40 @@ native::ProviderCounters CachingProvider::Counters() const {
     return total_;
 }
 
+void CachingProvider::Checkpoint(bool force) {
+    // In this mode all builds and Vulkan cache access belong to the renderer. The caller chooses a quiet boundary
+    // (normally pause/background), so snapshots never race Rogue's compiler from a saver thread. No GPU wait is added.
+    if (!options_.serial_warm || !options_.driver_cache || host_.backend == nullptr || options_.folder.empty()) return;
+    const auto now = Clock::now();
+    u64 built = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (built_since_blob_ == 0 || building_ != 0 ||
+            (!force && now - last_driver_checkpoint_ < std::chrono::seconds(std::max(1u, options_.save_seconds)))) {
+            return;
+        }
+        built = built_since_blob_;
+        last_driver_checkpoint_ = now;
+    }
+    std::vector<u8> blob = host_.backend->SavePipelineCache();
+    const double ms = MsSince(now);
+    if (blob.size() < 32) {
+        MH4N_LOG(Warning, kLog, "the driver's cache checkpoint returned no valid blob; kept dirty for another boundary");
+        return;
+    }
+    const size_t bytes = blob.size();
+    {
+        std::lock_guard lock(mutex_);
+        built_since_blob_ -= std::min(built_since_blob_, built);
+        pending_driver_blob_ = std::move(blob);  // a newer snapshot includes anything an older pending one contained
+        save_requested_ = true;
+        ++stats_.driver_checkpoints;
+        stats_.driver_checkpoint_us += static_cast<u64>(ms * 1000.0);
+    }
+    saver_cv_.notify_one();
+    MH4N_LOG(Info, kLog, "driver cache checkpoint: {} KiB in {:.1f} ms on the renderer; disk write queued", bytes / 1024, ms);
+}
+
 std::vector<native::FrameCounter> CachingProvider::TakeFrameCounters() {
     std::lock_guard lock(mutex_);
     std::vector<native::FrameCounter> out;
@@ -945,12 +983,14 @@ void CachingProvider::Worker() {
 void CachingProvider::Saver() {
     std::unique_lock lock(mutex_);
     while (!stop_) {
-        saver_cv_.wait_for(lock, std::chrono::seconds(std::max(1u, options_.save_seconds)), [&] { return stop_; });
+        saver_cv_.wait_for(lock, std::chrono::seconds(std::max(1u, options_.save_seconds)),
+                           [&] { return stop_ || save_requested_; });
         if (stop_) {
             break;
         }
         ReportProgress();
-        const bool dirty = list_dirty_ || built_since_blob_ > 0 || (spirv_ != nullptr && spirv_->Dirty());
+        const bool dirty = list_dirty_ || (!options_.serial_warm && built_since_blob_ > 0) ||
+                           !pending_driver_blob_.empty() || (spirv_ != nullptr && spirv_->Dirty());
         if (!dirty) {
             continue;
         }
@@ -1133,6 +1173,7 @@ void CachingProvider::WriteFiles(bool final) {
         u32 uses, order;
     };
     std::vector<Item> items;
+    std::vector<u8> blob;
     u64 built = 0;
     {
         std::lock_guard lock(mutex_);
@@ -1143,8 +1184,12 @@ void CachingProvider::WriteFiles(bool final) {
             }
         }
         list_dirty_ = false;
-        built = built_since_blob_;
-        built_since_blob_ = 0;
+        if (!options_.serial_warm || final) {
+            built = built_since_blob_;
+            built_since_blob_ = 0;
+        }
+        blob = std::move(pending_driver_blob_);
+        save_requested_ = false;
     }
     const std::filesystem::path& dir = options_.folder;
     std::string error;
@@ -1183,24 +1228,32 @@ void CachingProvider::WriteFiles(bool final) {
         }
     }
     size_t blob_bytes = 0;
-    // On Rogue, even reading the driver's blob must not overlap the renderer's Vulkan calls.
-    // The final save runs after all rendering and builds have ended. Keep the count for it.
-    if (options_.serial_warm && !final) {
-        std::lock_guard lock(mutex_);
-        built_since_blob_ += built;
-    }
+    // In serial mode the saver only writes a renderer snapshot. The final save, after rendering and builds have
+    // ended, can take one last snapshot itself; normal background-compilation mode keeps its previous save policy.
     if (options_.driver_cache && host_.backend != nullptr && built > 0 && (!options_.serial_warm || final)) {
-        const std::vector<u8> blob = host_.backend->SavePipelineCache();
+        std::vector<u8> latest = host_.backend->SavePipelineCache();
+        if (latest.size() >= 32) blob = std::move(latest);
+    }
+    bool driver_written = false;
+    if (!blob.empty()) {
         blob_bytes = blob.size();
-        if (blob.size() > 32 && !WriteBytes(driver_path_, blob, &error)) {
+        driver_written = WriteBytes(driver_path_, blob, &error);
+        if (!driver_written) {
             MH4N_LOG(Warning, kLog, "the driver cache was not written: {}", error);
+            // Retry on the next saver turn, unless a newer snapshot is already waiting. Do not spin on an I/O failure.
+            std::lock_guard lock(mutex_);
+            if (pending_driver_blob_.empty()) pending_driver_blob_ = std::move(blob);
         }
+    }
+    if (driver_written && options_.serial_warm && !final) {
+        MH4N_LOG(Info, kLog, "driver cache checkpoint written: {} KiB", blob_bytes / 1024);
     }
     std::lock_guard lock(mutex_);
     ++stats_.saves;
+    stats_.driver_blob_writes += driver_written ? 1 : 0;
     if (final) {
         MH4N_LOG(Info, kLog, "saved {} keys{} in {:.0f} ms", items.size(),
-                 blob_bytes > 0 ? fmt::format(", driver cache {} KiB", blob_bytes / 1024) : std::string(), MsSince(t0));
+                 driver_written ? fmt::format(", driver cache {} KiB", blob_bytes / 1024) : std::string(), MsSince(t0));
     }
 }
 

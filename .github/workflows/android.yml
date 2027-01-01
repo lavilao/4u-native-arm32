@@ -32,14 +32,14 @@ jobs:
             -DCMAKE_CXX_FLAGS='-gline-tables-only -fno-omit-frame-pointer' \
             -DCMAKE_BUILD_TYPE=Release -DMH4N_TESTS=ON -DMH4N_WERROR=ON
           cmake --build build/renderer-tests --parallel 2 --target \
-            gpu_resident_vertices_test gpu_frame_skip_test display_mem_test gpu_backend_core_test gpu_pipeline_test \
+            gpu_resident_vertices_test gpu_frame_skip_test gpu_queue_test display_mem_test gpu_backend_core_test gpu_pipeline_test \
             gpu_tev_test gpu_vertex_test gpu_shader_test gpu_compose_test -- -k 0
       - name: Check cache lifetimes, shader output, pipelines and vertex loading
         env:
           MH4N_REQUIRE_VULKAN: '1'
         run: |
           ctest --test-dir build/renderer-tests --output-on-failure \
-            -R '^(display_mem|gpu_(frame_skip|resident_vertices|backend_core|pipeline|tev|vertex|shader|compose))_test$'
+            -R '^(display_mem|gpu_(frame_skip|queue|resident_vertices|backend_core|pipeline|tev|vertex|shader|compose))_test$'
       - name: Exercise resident vertices and relaxed colours
         if: ${{ !cancelled() && steps.renderer-build.outcome == 'success' }}
         env:
