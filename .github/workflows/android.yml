@@ -23,11 +23,13 @@ jobs:
       - name: Clang, Ninja and software Vulkan
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang ninja-build mesa-vulkan-drivers
+          sudo apt-get install -y clang ninja-build mesa-vulkan-drivers spirv-tools gdb vulkan-validationlayers
       - name: Build renderer tests
+        id: renderer-build
         run: |
           cmake -S mh4n/native -B build/renderer-tests -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_FLAGS='-gline-tables-only -fno-omit-frame-pointer' \
             -DCMAKE_BUILD_TYPE=Release -DMH4N_TESTS=ON -DMH4N_WERROR=ON
           cmake --build build/renderer-tests --parallel 2 --target \
             gpu_resident_vertices_test gpu_frame_skip_test display_mem_test gpu_backend_core_test gpu_pipeline_test \
@@ -39,11 +41,20 @@ jobs:
           ctest --test-dir build/renderer-tests --output-on-failure \
             -R '^(display_mem|gpu_(frame_skip|resident_vertices|backend_core|pipeline|tev|vertex|shader|compose))_test$'
       - name: Exercise resident vertices and relaxed colours
+        if: ${{ !cancelled() && steps.renderer-build.outcome == 'success' }}
         env:
           MH4N_REQUIRE_VULKAN: '1'
           MH4N_VERTEX_CACHE_MB: '1'
           MH4N_FRAGMENT_MEDIUMP: '1'
         run: build/renderer-tests/bin/gpu_tev_test
+      - name: Diagnose Vulkan failures
+        if: ${{ failure() && steps.renderer-build.outcome == 'success' }}
+        env:
+          MH4N_REQUIRE_VULKAN: '1'
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+        run: |
+          gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt 16' \
+            --args build/renderer-tests/bin/gpu_compose_test --no-breaks --test-case='compose/a_normal_draw_reads_the_fragment_block_and_the_key'
 
   apk:
     name: The armeabi-v7a APK
