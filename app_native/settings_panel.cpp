@@ -215,6 +215,7 @@ struct Draft {
     std::string number_size = "medium", number_colour = "white";  // ([Graphics] DamageNumberSize / DamageNumberColour)
     std::string number_style = "classic";  // ([Graphics] DamageNumberStyle, 1.0.2: hunt_numbers.cpp)
     // mh4u-app.ini (app_settings.h)
+    int frame_skip = 0;
     int scale = kRenderScaleDefault, volume = 100;  // scale: the 3D resolution, % of the phone's (0: the 3DS's)
     int renderer = 0;  // [Graphics] Renderer: RENDERER_KEYS' index (Vulkan, or the alternative GLES path)
     int low_end = LOW_END_OFF;
@@ -940,6 +941,7 @@ Draft load() {
     d.ps1_filter = app_setting_bool("Graphics", "Ps1Filter", false);
     d.fsr1 = !strcasecmp(app_setting("Graphics", "Upscale", "smooth").c_str(), "fsr1");
     d.fsr1_sharpness = std::clamp(app_setting_int("Graphics", "Fsr1Sharpness", 80), 0, 100);
+    d.frame_skip = std::clamp(app_setting_int("Graphics", "FrameSkip", 0), 0, 3);
     d.text_outline = app_setting_bool("Graphics", "TextOutline", false);
     d.fast_top = app_setting_bool("Graphics", "FastTopScreen", false);
 #ifndef __ANDROID__
@@ -1178,6 +1180,7 @@ bool save() {
     if (d.ps1_filter != o.ps1_filter) app_setting_set("Graphics", "Ps1Filter", d.ps1_filter ? "on" : "off");
     if (d.fsr1 != o.fsr1) app_setting_set("Graphics", "Upscale", d.fsr1 ? "fsr1" : "smooth");
     if (d.fsr1_sharpness != o.fsr1_sharpness) app_setting_set_int("Graphics", "Fsr1Sharpness", d.fsr1_sharpness);
+    if (d.frame_skip != o.frame_skip) app_setting_set_int("Graphics", "FrameSkip", d.frame_skip);
     if (d.text_outline != o.text_outline) app_setting_set("Graphics", "TextOutline", d.text_outline ? "on" : "off");
     if (d.fast_top != o.fast_top) app_setting_set("Graphics", "FastTopScreen", d.fast_top ? "on" : "off");
     app_setting_set_int("Audio", "Volume", d.volume);
@@ -1286,6 +1289,7 @@ bool save() {
     if (d.ps1_filter != o.ps1_filter || (d.low_end == LOW_END_BRICK) != (o.low_end == LOW_END_BRICK))
         app_live_ps1(d.ps1_filter, d.low_end == LOW_END_BRICK);  // (the renderer's part: the textures and the geometry)
     if (d.frame_gen != o.frame_gen) frame_gen_set_enabled(d.frame_gen), frame_gen_to_activity(d.frame_gen);
+    if (d.frame_skip != o.frame_skip) app_live_frame_skip(d.frame_skip);
     if (d.text_outline != o.text_outline) app_live_text_outline(d.text_outline);
     perfstats_set(d.stats, fps, spanish());
 #ifndef __ANDROID__
@@ -3653,6 +3657,17 @@ void reset_graphics_30() {
 MENU_ENTRY("graphics", 30, rows_graphics_30, reset_graphics_30);
 // (1.0.2, S6: Delta's thread and abelhk96's 4u-native #68) Upscale filter, beside the 3D resolution, as the MHGU port's:
 // Smooth (the screens' own blend, as always) or FSR 1 (fsr1.h), with its sharpness; it shows at once
+void rows_graphics_32(std::vector<Row>& r) {
+    add_choice(r, "frameskip", en_es("Frame skipping (experimental)", "Salto de cuadros (experimental)"),
+               s.draft.frame_skip, {en_es("Off", "Desactivado"), "1", "2", "3"},
+               [](int v) { s.draft.frame_skip = v; }, "FrameSkip");
+    r.back().help = en_es(
+        "Vulkan: draw one main-screen picture, then skip 1, 2 or 3. Reduces rendering work, with less fluid motion. The game clock is unchanged. Only active after both screen turns and a complete shared picture are available. Off by default. Try 1 first; disable if visual effects break.",
+        "Vulkan: dibuja una imagen principal y omite 1, 2 o 3. Reduce el trabajo de render, con movimiento menos fluido. El reloj del juego no cambia. Solo se activa tras reconocer los turnos de ambas pantallas y disponer de una imagen compartida completa. Desactivado de fábrica. Prueba 1 primero; desactívalo si aparecen fallos visuales.");
+}
+void reset_graphics_32() { s.draft.frame_skip = 0; }
+MENU_ENTRY("graphics", 32, rows_graphics_32, reset_graphics_32);
+
 void rows_graphics_35(std::vector<Row>& r) {
     Draft& c = s.draft;
 #ifdef __ANDROID__

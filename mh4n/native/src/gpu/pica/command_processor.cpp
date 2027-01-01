@@ -417,7 +417,7 @@ void CommandProcessor::WriteInternalReg(u32 id, u32 value, u32 mask, bool& stop_
                     if (w == 0x0EEF0E6Fu && nbad++ < 24) bad += fmt::format(" {:08x}", page + o);
                     if (w == 0x0EEF0EEFu && ngood++ < 24) good += fmt::format(" {:08x}", page + o);
                     // (the word as a header's neighbour: the value before a write to 0xC8, any mask)
-                    if ((w & 0x0000FFFFu) == 0x00C8u && o >= 4 && (Load32(p + o - 4) & 0xFFFFF0FFu) == 0x0EEF0E0Fu &&
+                    if ((w & 0x0000FFFFu) == 0x00C8u && o >= 4 && (Load32(p + o - 4) & 0xFFFFFF0Fu) == 0x0EEF0E0Fu &&
                         nnear++ < 24) {
                         near += fmt::format(" {:08x}={:08x}", page + o - 4, Load32(p + o - 4));
                     }

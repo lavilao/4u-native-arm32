@@ -94,7 +94,7 @@ shaders, TEV, composición y pipelines sobre Vulkan por software. Esto no
 sustituye una prueba del controlador PowerVR ni una medición de FPS en el Redmi.
 
 No se aplica `-O2` a la biblioteca ya generada: requeriría recompilarla.
-El salto de cuadros, el desacoplamiento adicional del reloj y quitar el
+El desacoplamiento adicional del reloj y quitar el
 fix-up de iluminación necesitan validar lecturas de targets, geometría y
 sincronización; no se fuerzan a partir de trazas de escenas distintas.
 La GPU del Redmi carece de timestamps en Vulkan: los tiempos CPU y las esperas
@@ -112,3 +112,29 @@ MH4N_VERTEX_CACHE_MB=0 MH4N_FRAGMENT_MEDIUMP=0 MH4U_POWERVR_LIST=0
 ```
 
 Quitar esas tres asignaciones vuelve a activar los nuevos valores automáticos.
+
+
+## Salto de cuadros opcional
+
+Gráficos → Salto de cuadros (experimental), guardado como [Graphics] FrameSkip
+(0–3) en mh4u-app.ini. Se aplica al guardar sin reiniciar y viene desactivado.
+1 dibuja una imagen principal y omite una; 2 omite dos; 3 omite tres. Es un ciclo
+fijo, no un detector automático de atraso. El reloj, las interrupciones, las
+transferencias de memoria y los dibujos a targets auxiliares siguen funcionando.
+Puede aliviar el hilo de render y la GPU, con menos imágenes distintas por segundo;
+no garantiza que el juego alcance el 100 % de velocidad.
+
+Solo se activa en Vulkan después de reconocer la alternancia de pantallas y
+conservar una imagen compartida completa. La imagen completa anterior se muestra
+durante los turnos omitidos, sin el timeout del mecanismo de shaders pendientes.
+El render conserva los dirty flags de registros, shaders, uniforms y tablas de
+los dibujos omitidos para el siguiente dibujo ejecutado. Al cambiar el nivel
+se reinicia el ciclo dibujando un turno. Los contadores frames_skipped y
+frame_skip_draws permiten comprobar que realmente omite trabajo. Se mantiene
+el render de targets auxiliares; efectos que reutilicen el target principal
+pueden necesitar desactivar esta opción. Requiere prueba visual en el teléfono.
+
+El fallo de pruebas de 7f3c432 era una comparación imposible en el diagnóstico
+TEV existente: la máscara descartaba un nibble que la comparación exigía distinto
+de cero. Se corrige para buscar 0eef0e?f, conforme al texto del diagnóstico.
+El APK de ese commit sí terminó correctamente; falló el job de regresiones.

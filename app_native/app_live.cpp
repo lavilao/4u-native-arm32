@@ -44,6 +44,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_mh4u_port_GameActivity_nativeMemoryLo
 #endif
 
 void app_live_start() {
+    app_live_frame_skip(app_setting_int("Graphics", "FrameSkip", 0));
     app_live_reverb(app_setting_bool("Audio", "Reverb", true));
     app_live_shadows(app_setting_bool("Graphics", "Shadows", true));
     app_live_ps1(app_setting_bool("Graphics", "Ps1Filter", false),
@@ -55,6 +56,10 @@ void app_live_start() {
 void app_live_text_outline(bool on) {
     mh4n::gpu::native::SetTextOutline(on);
     if (on) std::fprintf(stderr, "[Info] App: text outline on\n");
+}
+
+void app_live_frame_skip(int frames) {
+    mh4n::gpu::native::SetFrameSkip(frames);
 }
 
 void app_live_volume(int percent) {

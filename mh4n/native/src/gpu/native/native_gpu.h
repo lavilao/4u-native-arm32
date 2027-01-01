@@ -154,6 +154,8 @@ bool Ps1Geometry();
 // each is drawn 4 times more first, moved half a pixel of the 3DS's screen each way, only darkening what is under the letters.
 // Off as the app comes: nothing of this runs
 void SetTextOutline(bool on);
+// Fixed render skipping: draw one top-screen picture, skip 0..3. Applied at screen boundaries.
+void SetFrameSkip(int frames);
 
 // THE SYSTEM ASKED FOR MEMORY BACK (1.0.2, S9: the app's GameActivity.onTrimMemory while running, levels RUNNING_LOW and
 // RUNNING_CRITICAL, and from MODERATE on in the background; any thread): at its next screen picture the renderer halves its

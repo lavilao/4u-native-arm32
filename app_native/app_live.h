@@ -15,3 +15,4 @@ void app_live_shadows(bool on);
 // and geometry (snapped, affine), Brick's textures (a sixteenth); none, as before
 void app_live_ps1(bool filter, bool brick);
 void app_live_text_outline(bool on);  // (1.0.2, GU#243) [Graphics] TextOutline
+void app_live_frame_skip(int frames);

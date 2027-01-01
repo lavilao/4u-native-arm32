@@ -72,6 +72,7 @@
 #include "gpu/native/scaled_screens.h"
 #include "gpu/native/provider_select.h"
 #include "gpu/native/resident_vertices.h"
+#include "gpu/native/frame_skip.h"
 #include "gpu/native/vertex_input.h"
 #include "gpu/pica/command_processor.h"
 #include "gpu/shader/vertex_shader.h"
@@ -93,6 +94,7 @@ std::atomic<bool> g_shadows{true};  // SetShadows
 std::atomic<int> g_ps1_textures{0};  // SetPs1Textures (0 to 4)
 std::atomic<bool> g_ps1_geometry{false};  // SetPs1Geometry
 std::atomic<bool> g_text_outline{false};  // SetTextOutline
+std::atomic<int> g_frame_skip{0};
 
 constexpr u32 kVaddrLcd = 0x1ED02000;
 constexpr u32 kLcdRegs = 0x400;
@@ -1290,6 +1292,26 @@ public:
         regs.output_size = w[4];
         regs.flags = w[5];
         const bool touch = regs.OutputWidth() == 240 && regs.OutputHeight() == 320;
+        // End the top turn before the transfer, and latch the next turn only at the bottom
+        // transfer. VBlanks need not correspond to game pictures (MH4U usually draws at 30 Hz).
+        if (!touch) {
+            skip_top_picture_ = skipped_top_draws_;
+            skipped_top_draws_ = false;
+            skip_top_turn_ = false;
+            top_source_ = 0;
+            for (const auto& t : targets_) {
+                if (!t->depth && regs.InputAddress() >= t->paddr && regs.InputAddress() < t->paddr + t->bytes) {
+                    top_source_ = t->paddr;
+                    break;
+                }
+            }
+            if (skip_top_picture_) ++frame_.frames_skipped;
+        } else {
+            const bool previous_picture = std::any_of(held_screens_.begin(), held_screens_.end(),
+                [&](const HeldScreen& h) { return h.last != nullptr && h.width == last_top_width_ && h.height == last_top_height_; });
+            skip_top_turn_ = frame_skip_cycle_.Next(g_frame_skip.load(std::memory_order_relaxed),
+                transfer_alternations_ >= 4 && !last_transfer_touch_ && shared_wanted_ && previous_picture && top_source_ != 0);
+        }
         if (!touch) ++top_transfers_;  // (MH4N_TOUCH_DUTY's frames)
         transfer_alternations_ = touch != last_transfer_touch_ ? std::min<u32>(transfer_alternations_ + 1, 1000) : 0;
         last_transfer_touch_ = touch;
@@ -1592,6 +1614,8 @@ public:
         add("pull_draws", frame_.pull_draws);
         add("pull_vertices", frame_.pull_vertices);
         add("vertex_cache_hits", frame_.vertex_cache_hits);
+        add("frames_skipped", frame_.frames_skipped);
+        add("frame_skip_draws", frame_.frame_skip_draws);
         add("vertex_cache_misses", frame_.vertex_cache_misses);
         add("vertex_cache_saved_bytes", frame_.vertex_cache_saved_bytes);
         add("touch_skipped", frame_.touch_skipped);
@@ -1755,6 +1779,7 @@ private:
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
         u64 vertex_cache_hits = 0, vertex_cache_misses = 0, vertex_cache_saved_bytes = 0;
+        u64 frames_skipped = 0, frame_skip_draws = 0;
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
         // screen targets (gpu3): pictures that were the target's own image; hand-overs at a write, at a VBlank and at a
         // ping-pong; the pixels they copied and owed; owed pixels taken back (the expected clear did not come) and owed
@@ -4415,6 +4440,10 @@ private:
         const u32 n = scale_;
         const u32 image_width = height * n;  // upright: the framebuffer's rows across
         const u32 image_height = width * n;
+        if (!(width == 240 && height == 320)) {
+            last_top_width_ = image_width;
+            last_top_height_ = image_height;
+        }
         // Shared screens: the picture goes into a free buffer of the pool, and nothing is read back; else into the
         // entry's own image, copied for the host.
         // The hidden touch screen's picture is not drawn: nobody shows it (DisplayMemGpu does not build that screen while
@@ -6520,7 +6549,8 @@ private:
             into += now - lap;
             lap = now;
         };
-        if (touch_phase_ && color_address == touch_source_) {  // the hidden touch screen's turn (NoteScreenTransfer)
+        const bool skip_top_draw = skip_top_turn_ && last_transfer_touch_ && color_address == top_source_;
+        if (skip_top_draw || (touch_phase_ && color_address == touch_source_)) {
             // Left out before its fragment state is prepared (a third or more of the draws while the touch screen is hidden):
             // what changed with it is kept for the next draw that is prepared, since the processor clears the flags after
             // every draw (PicaState::ClearDirty)
@@ -6546,7 +6576,12 @@ private:
                 runner_.NoteDraw(draw);
                 runner_saw = true;
             }
-            ++frame_.touch_skipped;
+            if (skip_top_draw) {
+                skipped_top_draws_ = true;
+                ++frame_.frame_skip_draws;
+            } else {
+                ++frame_.touch_skipped;
+            }
             return rhi::Error{"the touch screen is hidden"};
         }
         if (open_late) {
@@ -8584,6 +8619,9 @@ private:
     std::unique_ptr<fragment::TableRings> tables_;
     std::unique_ptr<rhi::Ring> vertex_ring_, vs_ring_, staging_ring_;
     std::unique_ptr<ResidentVertices> resident_vertices_;
+    FrameSkipCycle frame_skip_cycle_;
+    bool skip_top_turn_ = false, skipped_top_draws_ = false, skip_top_picture_ = false;
+    u32 top_source_ = 0, last_top_width_ = 0, last_top_height_ = 0;
     u64 resident_completed_ = 0;
     std::unique_ptr<fragment::FragmentState> fragment_state_;
     std::unique_ptr<vertex::VertexLoader> loader_;
@@ -8880,6 +8918,12 @@ private:
             h->skipped_seen = skipped_big_draws_;
         }
         const bool incomplete = skipped_big_draws_ != h->skipped_seen;
+        // Explicit frame skipping holds a complete picture for the entire selected turn,
+        // independent of the short timeout used for missing shaders. Never keep a partial one.
+        if (skip_top_picture_ && !last_transfer_touch_ && h->last != nullptr) {
+            entry.picture = h->last;
+            return;
+        }
         h->skipped_seen = skipped_big_draws_;
         if (!incomplete && skipped_draws_ != h->small_seen && small_shown_++ % 64 == 0) {
             MH4N_LOG(Info, kLog, "a picture with only small draws left out is shown ({} so far)", small_shown_);
@@ -8946,6 +8990,10 @@ void SetPs1Geometry(bool on) {
 
 void SetTextOutline(bool on) {
     g_text_outline.store(on, std::memory_order_relaxed);
+}
+
+void SetFrameSkip(int frames) {
+    g_frame_skip.store(std::clamp(frames, 0, 3), std::memory_order_relaxed);
 }
 
 bool Ps1Geometry() {
