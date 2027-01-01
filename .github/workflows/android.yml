@@ -7,8 +7,7 @@ name: The Android APKs
 
 on:
   push:
-    # lod-hardening builds its own APK here (the hardened ask's device test); the release upload below stays main's alone
-    branches: [main, lod-hardening]
+    branches: [main, lod-hardening, perf/arm32-before-upstream]
   workflow_dispatch:
 
 permissions:
@@ -57,6 +56,17 @@ jobs:
       - name: CMake and Ninja
         run: python3 -m pip install --quiet 'cmake>=3.25' ninja
 
+      - name: ARM32 rounding device test
+        run: |
+          "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang++" \
+            -std=c++20 -O2 -static-libstdc++ -I mh4n/native/src \
+            scripts/tests/arm32_fpscr_test.cpp -o arm32-fpscr-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm32-fpscr-device-test
+          path: arm32-fpscr-test
+
       # The 32-bit builder's CPython: pinned by hash into the APK for BuilderTools to check
       - name: The 32-bit builder's CPython, its SHA-256 pinned into the APK
         env:
@@ -100,7 +110,7 @@ jobs:
           retention-days: 30
 
       - name: Onto the builder-tools release, beside the CPython
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/perf/arm32-before-upstream'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

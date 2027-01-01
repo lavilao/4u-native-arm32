@@ -4093,43 +4093,43 @@ private:
     //  - "screen": a display transfer whose framebuffer is shown from guest memory (the 1x picture, enlarged by the app);
     //  - "texture": a texture decoded from guest memory under a scaled colour target (not that target itself);
     //  - "load": rows of a scaled colour target loaded from guest memory (the 1x picture, enlarged nearest).
-    // The sprite log (DrawImpl): how many sprites are logged in a run, 256 unless
-    // MH4N_SPRITE_LOG says another number (0: none). See BindUnit's `note` for what each draw's unit 0 was.
+    // The sprite log (DrawImpl): how many sprites are logged in a run, off unless MH4N_SPRITE_LOG is set.
+    // See BindUnit's `note` for what each draw's unit 0 was.
     static u32 SpriteLogBudget() {
         static const u32 budget = [] {
             const char* v = std::getenv("MH4N_SPRITE_LOG");
-            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 256u;
+            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u;
         }();
         return budget;
     }
-    // The 2D log's wider take (DrawImpl, MH4N_STREAM_LOG, 96): the sixteenth draw of any size into a colour target,
+    // The 2D log's wider take (DrawImpl, MH4N_STREAM_LOG, off by default): the sixteenth draw of any size into a colour target,
     // beside the sprites, so the 3D draws' state sits in the log next to the 2D's and the two can be told apart.
     static u32 SpriteStreamBudget() {
         static const u32 budget = [] {
             const char* v = std::getenv("MH4N_STREAM_LOG");
-            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 96u;
+            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u;
         }();
         return budget;
     }
-    // The 2D log's readback (DrawImpl, MH4N_SPRITE_READBACK, 48): for the sprites logged, the box its scissor
+    // The 2D log's readback (DrawImpl, MH4N_SPRITE_READBACK, off by default): for the sprites logged, the box its scissor
     // centres in the target is read before the draw and after it. Before with a picture and after black is a draw that
     // blackened the box; before and after alike, nothing changed, is a draw that wrote nothing; a before of zeros
     // where the 3D had drawn right is a readback that reads zeros itself.
     static u32 SpriteReadbackBudget() {
         static const u32 budget = [] {
             const char* v = std::getenv("MH4N_SPRITE_READBACK");
-            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 48u;
+            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u;
         }();
         return budget;
     }
-    // The 2D log's stream readback (DrawImpl, MH4N_STREAM_READBACK, 8): a stream (a draw too big for the sprite
+    // The 2D log's stream readback (DrawImpl, MH4N_STREAM_READBACK, off by default): a stream (a draw too big for the sprite
     // log) that reads a texture unit gets the same box readback a sprite does, this many in a run and one a game
     // frame. The black-2D phone's own UI draws are streams (the lit ones with the fonts, f 425+ of the title
     // log), and no readback ever covered them: the sprite budget was spent in the boot's first seconds.
     static u32 StreamReadbackBudget() {
         static const u32 budget = [] {
             const char* v = std::getenv("MH4N_STREAM_READBACK");
-            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 8u;
+            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u;
         }();
         return budget;
     }
@@ -4154,13 +4154,13 @@ private:
         }();
         return forced;
     }
-    // The texture colour log (BindUnit's decodes, MH4N_TEX_LOG, 256): the first decodes' average colour, alpha share and
+    // The texture colour log (BindUnit's decodes, MH4N_TEX_LOG, off by default): the first decodes' average colour, alpha share and
     // five texels. The 2D drew black with every 3D draw right; a texture that decodes black is a decode bug, one that
     // decodes in colour and still draws black is the pipeline's, and this tells the two apart without a round trip.
     static u32 TexLogBudget() {
         static const u32 budget = [] {
             const char* v = std::getenv("MH4N_TEX_LOG");
-            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 256u;
+            return v != nullptr ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u;
         }();
         return budget;
     }

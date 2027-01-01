@@ -8,6 +8,7 @@
 
 #include <fmt/format.h>
 
+#include "arm_fpscr.h"
 #include "callbacks.h"
 #include "fiber.h"
 #include "mh4n/assert.h"
@@ -93,6 +94,8 @@ void ApplyFpscr(u32 fpscr) {
     if (want != fpcr) {
         asm volatile("msr fpcr, %0" : : "r"(want));
     }
+#elif defined(__arm__) && (defined(__clang__) || defined(__GNUC__))
+    ApplyArmRounding(fpscr);
 #elif defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
     // (x86-64, the PC app: the same in MXCSR's rounding control and FTZ/DAZ, and the x87 control word's rounding control,
     // each written only when it changes; the C library's fesetround wrote both every time, 2 % of the game's thread)
