@@ -43,15 +43,18 @@ struct Json {
     std::vector<Json> items;
     std::vector<std::pair<std::string, Json>> members;
 
-    const Json* Find(const char* key) const {
-        for (const auto& [name, value] : members) {
-            if (name == key) {
-                return &value;
-            }
-        }
-        return nullptr;
-    }
+    const Json* Find(const char* key) const;
 };
+
+// Instantiate pair<string, Json> only after the recursive Json type is complete.
+const Json* Json::Find(const char* key) const {
+    for (const auto& [name, value] : members) {
+        if (name == key) {
+            return &value;
+        }
+    }
+    return nullptr;
+}
 
 class JsonParser {
 public:
