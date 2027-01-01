@@ -143,7 +143,9 @@ void WritePicaUniformData(const pica::ShaderSetup& setup, PicaUniformData* out) 
     }
     static_assert(offsetof(PicaUniformData, f) == sizeof(head) && sizeof(pica::Vec4f) == 16 &&
                   sizeof(PicaUniformData::f) == sizeof(setup.uniform_f));
-    std::memcpy(out, head, sizeof(head));
+    // These are two deliberate writes to mapped uniform-buffer bytes, rather than a partial
+    // assignment of a PicaUniformData object (GCC -Wclass-memaccess).
+    std::memcpy(static_cast<void*>(out), head, sizeof(head));
     std::memcpy(reinterpret_cast<u8*>(out) + offsetof(PicaUniformData, f), setup.uniform_f.data(), sizeof(PicaUniformData::f));
 }
 
