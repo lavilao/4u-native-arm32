@@ -15,6 +15,13 @@ and x86_64 only) and puts it on the `builder-tools` release; the APK workflow pi
 the APK. Zig's armv7l wheel (PyPI, static musl: it runs on Android as the aarch64 one does) needs
 no such step.
 
+APK builds from `main` and `perf/arm32-before-upstream` are published on the
+[Releases page](../../releases), with a separate prerelease for each commit:
+`arm32-v<version>-<commit>`. Each app release contains that build's APK, and its
+notes identify the branch, full commit and CI results. Re-running a commit updates
+only its own release. Other branches keep their APK in the workflow's artifacts.
+The `builder-tools` release is reserved for CPython and other builder dependencies.
+
 ## What differs from the arm64 build
 
 The guest is 32-bit ARM either way — the recompiled C of the game's code is the same — so the port

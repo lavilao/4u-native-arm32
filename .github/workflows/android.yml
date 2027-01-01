@@ -151,15 +151,31 @@ jobs:
           path: MH4U-32bit-port-*.apk
           retention-days: 30
 
-      - name: Onto the builder-tools release, beside the CPython
+      - name: Publish this build in its own app release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/perf/arm32-before-upstream'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(ls MH4U-32bit-port-*-$ANDROID_ABI.apk)
-          if gh release view builder-tools --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload builder-tools "$APK" --clobber --repo "$GITHUB_REPOSITORY"
+          APKS=(MH4U-32bit-port-*-"$ANDROID_ABI".apk)
+          if [ "${#APKS[@]}" -ne 1 ] || [ ! -f "${APKS[0]}" ]; then
+            echo "Expected exactly one APK for this build." >&2
+            exit 1
+          fi
+          VERSION=$(cat VERSION)
+          SHORT_SHA=${GITHUB_SHA:0:12}
+          TAG="arm32-v$VERSION-$SHORT_SHA"
+          NOTES="$RUNNER_TEMP/apk-release-notes.md"
+          {
+            printf 'Experimental ARM32 app build.\n\n'
+            printf -- '- Branch: `%s`\n' "$GITHUB_REF_NAME"
+            printf -- '- Commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- APK: `%s`\n' "${APKS[0]}"
+            printf -- '- CI results: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > "$NOTES"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${APKS[0]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            printf 'The 32-bit builder\u2019s tools.' > notes.md
-            gh release create builder-tools "$APK" --title "The builder's tools" --notes-file notes.md --prerelease --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "${APKS[0]}" --target "$GITHUB_SHA" \
+              --title "MH4U ARM32 $VERSION ($GITHUB_REF_NAME, $SHORT_SHA)" \
+              --notes-file "$NOTES" --prerelease --latest=false --repo "$GITHUB_REPOSITORY"
           fi
