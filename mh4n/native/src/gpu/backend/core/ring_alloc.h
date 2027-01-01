@@ -11,7 +11,9 @@ namespace mh4n::gpu::rhi::core {
 
 class RingAllocator {
 public:
-    explicit RingAllocator(u64 capacity) : capacity_(capacity) {}
+    // Noncoherent mapped memory needs each live span to own whole cache atoms. Otherwise flushing a later CPU
+    // write can touch an earlier span that the GPU is still reading or writing. Coherent memory uses granularity 1.
+    explicit RingAllocator(u64 capacity, u64 granularity = 1) : capacity_(capacity), granularity_(granularity) {}
 
     enum class Status : u8 {
         Ok,       // reserved at `offset`
@@ -50,6 +52,7 @@ private:
     void Retire(TimelineValue completed);
 
     u64 capacity_;
+    u64 granularity_;
     u64 head_ = 0;
     u64 next_id_ = 1;
     std::deque<Span> spans_;       // in the order they were written; the front is the oldest

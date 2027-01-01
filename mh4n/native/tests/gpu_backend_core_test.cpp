@@ -800,6 +800,40 @@ TEST_CASE("ring_memory/cached_default_is_limited_to_arm32_powervr_and_staging_ke
     }
 }
 
+TEST_CASE("ring_alloc/noncoherent_atoms_stay_isolated_through_partial_commits_and_wraps") {
+    using core::RingAllocator;
+    RingAllocator ring(256, 64);
+    auto first = ring.TryMap(65, 16, 0);
+    REQUIRE(first.status == RingAllocator::Status::Ok);
+    CHECK(first.offset == 0);
+    const u64 first_id = ring.Commit(33);  // the rest of this atom remains owned by the first submission
+    auto second = ring.TryMap(65, 16, 0);
+    REQUIRE(second.status == RingAllocator::Status::Ok);
+    CHECK(second.offset == 64);
+    const u64 second_id = ring.Commit(65);  // owns both atoms, including its unwritten tail
+    auto third = ring.TryMap(1, 1, 0);
+    REQUIRE(third.status == RingAllocator::Status::Ok);
+    CHECK(third.offset == 192);
+    const u64 third_id = ring.Commit(1);
+    CHECK(ring.TryMap(1, 1, 0).status == RingAllocator::Status::Failed);  // all atoms are pending submission
+    ring.Stamp(first_id, 4);
+    ring.Stamp(second_id, 5);
+    ring.Stamp(third_id, 6);
+    auto wait = ring.TryMap(1, 1, 3);
+    REQUIRE(wait.status == RingAllocator::Status::MustWait);
+    CHECK(wait.wait_for == 4);
+    auto recycled = ring.TryMap(1, 1, 4);
+    REQUIRE(recycled.status == RingAllocator::Status::Ok);
+    CHECK(recycled.offset == 0);  // only the first atom is free; the next three stay protected
+    ring.Stamp(ring.Commit(1), 7);
+    wait = ring.TryMap(1, 1, 4);
+    REQUIRE(wait.status == RingAllocator::Status::MustWait);
+    CHECK(wait.wait_for == 5);
+    CHECK(ring.TryMap(257, 1, 7).status == RingAllocator::Status::Failed);
+    RingAllocator short_ring(63, 64);
+    CHECK(short_ring.TryMap(1, 1, 0).status == RingAllocator::Status::Failed);
+}
+
 TEST_CASE("ring_alloc/wraps_and_reuses_only_after_the_value_has_passed") {
     using core::RingAllocator;
     RingAllocator ring(256);

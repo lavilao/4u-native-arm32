@@ -28,6 +28,18 @@ RingAllocator::Reservation RingAllocator::TryMap(u64 size, u64 alignment, Timeli
         result.error = fmt::format("the alignment {} is not a power of two", alignment);
         return result;
     }
+    if (granularity_ == 0 || (granularity_ & (granularity_ - 1)) != 0 ||
+        size > std::numeric_limits<u64>::max() - (granularity_ - 1)) {
+        result.error = "invalid ring memory granularity or reservation overflow";
+        return result;
+    }
+    const u64 reserved_size = (size + granularity_ - 1) & ~(granularity_ - 1);
+    if (reserved_size > capacity_) {
+        result.error = fmt::format("a ring of {} bytes cannot reserve {} bytes including cache atom padding", capacity_,
+                                   reserved_size);
+        return result;
+    }
+    alignment = std::max(alignment, granularity_);
     const u64 head_at_entry = head_;
     Retire(completed);
     if (spans_.empty()) {
@@ -40,7 +52,7 @@ RingAllocator::Reservation RingAllocator::TryMap(u64 size, u64 alignment, Timeli
         const bool wrapped_state = !spans_.empty() && head_ <= tail;
         const u64 offset = align_up(head_);
         if (!wrapped_state) {
-            if (offset + size <= capacity_) {
+            if (offset + reserved_size <= capacity_) {
                 open_ = true;
                 open_offset_ = offset;
                 open_size_ = size;
@@ -63,7 +75,7 @@ RingAllocator::Reservation RingAllocator::TryMap(u64 size, u64 alignment, Timeli
             }
             continue;
         }
-        if (offset + size <= tail) {
+        if (offset + reserved_size <= tail) {
             open_ = true;
             open_offset_ = offset;
             open_size_ = size;
@@ -98,7 +110,7 @@ u64 RingAllocator::Commit(u64 used) {
     Span span;
     span.id = next_id_++;
     span.begin = open_offset_;
-    span.end = open_offset_ + used;
+    span.end = open_offset_ + ((used + granularity_ - 1) & ~(granularity_ - 1));
     spans_.push_back(span);
     head_ = span.end;
     return span.id;
@@ -237,8 +249,8 @@ struct RingState {
     // value retires fewer spans, never too many.
     TimelineValue completed_seen = 0;
     const u64 prefix_size;
-    RingState(std::shared_ptr<Backend::Impl> b, std::shared_ptr<Buffer> buf, u64 size, u64 prefix)
-        : backend(std::move(b)), buffer(std::move(buf)), allocator(size), prefix_size(prefix) {}
+    RingState(std::shared_ptr<Backend::Impl> b, std::shared_ptr<Buffer> buf, u64 size, u64 prefix, u64 granularity)
+        : backend(std::move(b)), buffer(std::move(buf)), allocator(size, granularity), prefix_size(prefix) {}
 };
 
 } // namespace
@@ -405,14 +417,20 @@ Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, s
     const ::plume::VulkanBuffer* allocated = (*buffer)->impl().vulkan();
     VkMemoryPropertyFlags flags = 0;
     vmaGetAllocationMemoryProperties(impl_->device->allocator, allocated->allocation, &flags);
+    const u64 granularity = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0
+                               ? 1 : std::max<u64>(impl_->limits.nonCoherentAtomSize, 1);
+    if (prefix_size % granularity != 0) {
+        return Error{fmt::format("ring \"{}\": reserved prefix {} is not aligned to the noncoherent cache atom {}",
+                                 desc.name, prefix_size, granularity)};
+    }
     MH4N_LOG(Info, "RHI",
              "rhi: ring \"{}\": {} bytes, cached preference={}, upload fallback={}, memory type {} flags {:#x} "
-             "(cached={} coherent={} device local={})",
+             "(cached={} coherent={} device local={}), reservation granularity {}",
              desc.name, desc.size, prefer_cached, upload_fallback, allocated->allocationInfo.memoryType, flags,
              (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0, (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0,
-             (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0);
+             (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, granularity);
     auto impl = std::make_unique<Ring::Impl>();
-    impl->state = std::make_shared<RingState>(impl_, *buffer, size, prefix_size);
+    impl->state = std::make_shared<RingState>(impl_, *buffer, size, prefix_size, granularity);
     return std::make_unique<Ring>(std::move(impl));
 }
 
