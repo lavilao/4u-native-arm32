@@ -98,6 +98,13 @@ public:
         present::ImageRegion region;  // the screen in the picture's buffer: (rows * N) x (stride / bytes per pixel * N)
         u64 sequence = 0;             // as ReadScaledScreen's
     };
+    // An intentionally skipped top turn: its retained complete image, not the
+    // last published image (which may itself have missing shader draws). None
+    // means keep the app's current image; never read the skipped guest buffer.
+    virtual ScreenRead ReadRepeatedTopScreen(SharedScreen& out) {
+        (void)out;
+        return ScreenRead::None;
+    }
     // As ReadScaledScreen, for a picture drawn as a shared screen: Ready with `out` filled (whether or not the GPU has
     // finished it: the reader waits on it), or None.
     virtual ScreenRead ReadSharedScreen(u32 paddr, u32 format, u32 stride, u32 rows, SharedScreen& out) {

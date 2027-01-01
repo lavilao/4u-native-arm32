@@ -10,6 +10,7 @@
 #include "gpu_capture/capture_host.h"
 
 using mh4n::gpu::native::FrameSkipCycle;
+using mh4n::gpu::native::FrameSkipPictureState;
 using mh4n::gpu::native::ScreenTransferSource;
 using namespace mh4n;
 
@@ -46,6 +47,45 @@ TEST_CASE("frame_skip/a_screen_source_change_restarts_with_a_rendered_turn") {
     CHECK_FALSE(cycle.Next(3, true));
     for (int i = 0; i < 3; ++i) CHECK(cycle.Next(3, true));
     CHECK_FALSE(cycle.Next(3, true));
+}
+
+TEST_CASE("frame_skip/a_retained_picture_does_not_authorise_skipping_after_any_transfer_identity_change") {
+    const FrameSkipPictureState::Identity original{0x20010000, 240, 1024, 0, 1, 240, 400, 0, 0, 0x20010000, 0, 0x40000F0};
+    for (size_t field = 0; field < original.size(); ++field) {
+        FrameSkipPictureState state;
+        CHECK_FALSE(state.Ready());
+        CHECK(state.Update(original, true, false, false));
+        CHECK(state.Ready());
+        CHECK_FALSE(state.Update(original, false, true, true));
+        CHECK(state.Ready());
+        auto changed = original;
+        ++changed[field];
+        CHECK(state.Update(changed, false, true, true));
+        CHECK_FALSE(state.Ready());  // the old pointer survives, but the next turn must render
+        CHECK_FALSE(state.Update(changed, false, false, true));
+        CHECK_FALSE(state.Ready());  // a partial rendered picture is still insufficient
+        CHECK_FALSE(state.Update(changed, true, false, false));
+        CHECK(state.Ready());
+    }
+}
+
+TEST_CASE("frame_skip/a_partial_render_or_unavailable_shared_picture_requires_a_new_complete_render") {
+    const FrameSkipPictureState::Identity identity{0x20010000, 240, 1024, 0, 1, 240, 400, 0, 0, 0x20010000, 0, 0x40000F0};
+    FrameSkipPictureState state;
+    state.Update(identity, true, false, true);
+    REQUIRE(state.Ready());
+    state.Update(identity, false, false, true);  // shader fallback; an older complete pointer remains
+    CHECK_FALSE(state.Ready());
+    state.Update(identity, false, true, true);
+    CHECK_FALSE(state.Ready());
+    state.Update(identity, true, false, false);
+    REQUIRE(state.Ready());
+    state.Update(identity, false, false, false);  // no shared slot: CPU readback fallback
+    CHECK_FALSE(state.Ready());
+    state.Update(identity, true, false, true);
+    REQUIRE(state.Ready());
+    state.Update(identity, false, true, false);  // a skip without its fallback is never eligible
+    CHECK_FALSE(state.Ready());
 }
 
 TEST_CASE("frame_skip/the_actual_transfer_selects_a_matching_newest_source_among_overlapping_targets") {
@@ -113,6 +153,7 @@ public:
     bool repeat = false;
     unsigned reads = 0;
     std::shared_ptr<const present::SharedPicture> picture = std::make_shared<TestPicture>(1);
+    std::shared_ptr<const present::SharedPicture> complete;
     void Execute(const gpu::GxCommand&) override {}
     void WriteReg(u32, u32) override {}
     u32 ReadReg(u32) override { return 0; }
@@ -133,6 +174,13 @@ public:
         out.sequence = reads;
         return ScreenRead::Ready;
     }
+    ScreenRead ReadRepeatedTopScreen(SharedScreen& out) override {
+        if (complete == nullptr) return ScreenRead::None;
+        out.picture = complete;
+        out.region = {0, 0, 2, 2};
+        out.sequence = reads;
+        return ScreenRead::Ready;
+    }
 };
 
 class ScreenCollector final : public present::ScreenSink {
@@ -144,7 +192,7 @@ public:
 };
 }  // namespace
 
-TEST_CASE("frame_skip/repeated_top_pictures_keep_the_complete_image_while_game_frames_advance") {
+TEST_CASE("frame_skip/repeated_top_pictures_use_the_strict_complete_image_after_a_partial_publication") {
     gpu_capture::CaptureHost host;
     auto inner = std::make_unique<ScreenGpu>();
     ScreenGpu* source = inner.get();
@@ -167,24 +215,41 @@ TEST_CASE("frame_skip/repeated_top_pictures_keep_the_complete_image_while_game_f
     REQUIRE(complete != nullptr);
     CHECK(source->reads == 1);
 
-    source->repeat = true;
-    source->picture = std::make_shared<TestPicture>(2);  // an intentionally incomplete turn
-    for (u32 frame = 2; frame <= 4; ++frame) {
-        link->game_frame = frame;
-        display.VBlank(0);
-        REQUIRE(sink.frames.back().top.has_value());
-        CHECK(sink.frames.back().top->shared == complete);
-        CHECK(sink.frames.back().game_frame == frame);
-        CHECK(source->reads == 1);  // no read/copy of the skipped turn
-    }
-
-    source->repeat = false;
-    source->picture = std::make_shared<TestPicture>(3);
-    link->game_frame = 5;
+    source->complete = complete;
+    source->picture = std::make_shared<TestPicture>(2);  // a rendered turn with missing shader draws
+    link->game_frame = 2;
     display.VBlank(0);
     REQUIRE(sink.frames.back().top.has_value());
     CHECK(sink.frames.back().top->shared == source->picture);
     CHECK(sink.frames.back().top->shared != complete);
     CHECK(source->reads == 2);
+
+    source->repeat = true;
+    source->picture = std::make_shared<TestPicture>(3);  // an intentionally skipped turn
+    for (u32 frame = 3; frame <= 5; ++frame) {
+        link->game_frame = frame;
+        display.VBlank(0);
+        REQUIRE(sink.frames.back().top.has_value());
+        CHECK(sink.frames.back().top->shared == complete);
+        CHECK(sink.frames.back().game_frame == frame);
+        CHECK(source->reads == 2);  // no read/copy of the skipped turn
+    }
+
+    source->repeat = false;
+    source->picture = std::make_shared<TestPicture>(4);
+    link->game_frame = 6;
+    display.VBlank(0);
+    REQUIRE(sink.frames.back().top.has_value());
+    CHECK(sink.frames.back().top->shared == source->picture);
+    CHECK(sink.frames.back().top->shared != complete);
+    CHECK(source->reads == 3);
+
+    source->repeat = true;
+    source->complete.reset();  // no strict fallback must not expose the skipped guest buffer
+    link->game_frame = 7;
+    display.VBlank(0);
+    CHECK_FALSE(sink.frames.back().top.has_value());
+    CHECK(sink.frames.back().game_frame == 7);
+    CHECK(source->reads == 3);
     display.RemoveScreenSink(&sink);
 }

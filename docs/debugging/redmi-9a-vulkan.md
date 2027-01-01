@@ -2,10 +2,33 @@
 
 Investigación del 1 de enero de 2027 para `perf/arm32-before-upstream`.
 
-Los reportes del teléfono identifican PowerVR Rogue GE8320, Vulkan 1.1.131,
-driver 1.13@5776728 y Android 11 ARM32. Los resúmenes adjuntos no contienen
-el listado de extensiones ni los flags de cada tipo de memoria. Una lista
-de otro teléfono con el mismo chip no demuestra las capacidades de este driver.
+Los logs del teléfono entregados en `MH4U.zip` identifican PowerVR Rogue GE8320,
+Vulkan 1.1.131, driver 1.13@5776728, vendor `0x1010`, device `0x22104018` y
+Android 11 ARM32. Los tres logs contienen la misma lista de 52 extensiones.
+La sesión principal comienza el 1 de enero de 2027 a las 10:39:15, con
+resolución interna 2x y sin precarga ni configuración FrameSkip: sirve para
+verificar capacidades, pero no mide el rendimiento de los APK nuevos.
+
+Las extensiones relevantes ofrecidas incluyen `VK_KHR_push_descriptor`,
+`VK_KHR_descriptor_update_template`, `VK_KHR_shader_float16_int8`,
+`VK_KHR_16bit_storage`, `VK_EXT_pipeline_creation_feedback` y
+`VK_EXT_index_type_uint8`. Ofrecer una extensión no significa que todos sus
+feature bits estén activos. El renderer ya habilita índices uint8, scalar
+block layout y las extensiones Android de imágenes/fences compartidos.
+No aparecen timeline semaphore, dynamic rendering, graphics pipeline library
+ni extended dynamic state. El probe confirma que no hay geometry shader ni
+timestamps en la familia de cola.
+
+El único heap declara 3807 MiB. Los tipos son:
+
+| Tipo | Propiedades |
+| --- | --- |
+| 0 | Device local |
+| 1 | Device local, host visible, host coherent |
+| 2 | Device local, host visible, host cached; no coherente |
+
+Esto confirma que el experimento de vértices cacheados tiene un tipo compatible
+en este teléfono y que debe mantener los flush explícitos. No prueba una ganancia.
 
 ## Qué consultar en el propio dispositivo
 
@@ -18,8 +41,7 @@ La aplicación ya registra al arrancar, en `backend/core/device.cpp`:
 * `rhi: memory heaps` y tipos: visibilidad, coherencia y caché de CPU.
 * Vendor, device, versión del driver y UUID de la caché de pipelines.
 
-Ese bloque del informe de diagnóstico es necesario para una evaluación exacta
-del Redmi. No se asume que una extensión exista por el nombre de la GPU.
+Ese bloque verifica las capacidades del Redmi en vez de asumirlas por el chip.
 
 ## Decisiones de render
 

@@ -151,8 +151,19 @@ jobs:
           path: MH4U-32bit-port-*.apk
           retention-days: 30
 
+  publish:
+    name: Publish the tested APK
+    needs: [renderer-tests, apk]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/perf/arm32-before-upstream'
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_ABI: armeabi-v7a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-armeabi-v7a
       - name: Publish this build in its own app release
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/perf/arm32-before-upstream'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

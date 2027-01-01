@@ -48,6 +48,7 @@
 #include "app_live.h"
 #include "app_settings.h"
 #include "app_version.h"
+#include "mh4n_version.h"
 #include "colour_filter.h"
 #include "cache_clear.h"
 #include "content.h"
@@ -618,7 +619,7 @@ int main(int argc, char* argv[]) {
         diag_log_ready();  // (the Java side's lines may come in: com.mh4u.port.Diag)
     }
     // (the first line: which version a shared log comes from)
-    std::fprintf(stderr, "[Info] App: MH4U for Android %s\n", MH4U_APP_VERSION);
+    std::fprintf(stderr, "[Info] App: MH4U for Android %s, build %s\n", MH4U_APP_VERSION, MH4N_GIT_REVISION);
     auto launch = ReadKeyValues(ext + "/launch.txt");
     // env=NAME=value NAME2=value: variables for this run (test runs over adb: MH4U_ADPF=0, MH4N_GPU_COUNTERS=1, ...)
     if (launch.count("env")) {

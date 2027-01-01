@@ -1174,6 +1174,13 @@ public:
     u32 ScreenScale() const override { return scale_; }
     bool HasScreens() const override { return scale_ > 1 || async_; }
     bool RepeatTopScreen() const override { return skip_top_picture_; }
+    ScreenRead ReadRepeatedTopScreen(SharedScreen& out) override {
+        if (!skip_top_picture_ || frame_skip_repeated_picture_ == nullptr) return ScreenRead::None;
+        out.picture = frame_skip_repeated_picture_;
+        out.region = {0, 0, frame_skip_repeated_width_, frame_skip_repeated_height_};
+        out.sequence = last_submit_;
+        return ScreenRead::Ready;
+    }
 
     ScreenRead ReadScaledScreen(u32 paddr, u32 format, u32 stride, u32 rows, std::vector<u8>& rgba, bool wait,
                                 u64* sequence) override {
@@ -1298,6 +1305,11 @@ public:
         // transfer. VBlanks need not correspond to game pictures (MH4U usually draws at 30 Hz).
         if (!touch) {
             skip_top_picture_ = skipped_top_draws_;
+            // Preserve this turn's known-complete fallback even if its transfer
+            // reveals a new source/layout. Eligibility for later turns is separate.
+            frame_skip_repeated_picture_ = skip_top_picture_ ? CompletePicture(last_top_width_, last_top_height_) : nullptr;
+            frame_skip_repeated_width_ = last_top_width_;
+            frame_skip_repeated_height_ = last_top_height_;
             skipped_top_draws_ = false;
             skip_top_turn_ = false;
             // DrawScaledScreen resolves the actual matching, newest source below. An
@@ -1308,7 +1320,8 @@ public:
                 ++frame_skip_pictures_;
             }
         } else {
-            const bool previous_picture = CompletePicture(last_top_width_, last_top_height_) != nullptr;
+            const bool previous_picture = frame_skip_picture_state_.Ready() &&
+                                          CompletePicture(last_top_width_, last_top_height_) != nullptr;
             const int requested = g_frame_skip.load(std::memory_order_relaxed);
             const std::string_view status = transfer_alternations_ < 4 || last_transfer_touch_ ? "waiting for screen turns"
                                           : !shared_wanted_ ? "shared pictures unavailable"
@@ -4455,7 +4468,8 @@ private:
         const u32 image_height = width * n;
         const bool top = !(width == 240 && height == 320);
         const std::shared_ptr<const SharedScreenPicture> repeated =
-            top && skip_top_picture_ ? CompletePicture(image_width, image_height) : nullptr;
+            top && skip_top_picture_ && image_width == frame_skip_repeated_width_ && image_height == frame_skip_repeated_height_
+                ? frame_skip_repeated_picture_ : nullptr;
         // Shared screens: the picture goes into a free buffer of the pool, and nothing is read back; else into the
         // entry's own image, copied for the host.
         // The hidden touch screen's picture is not drawn: nobody shows it (DisplayMemGpu does not build that screen while
@@ -4712,6 +4726,7 @@ private:
             CompareOwedCheck(*entry);
         }
         std::shared_ptr<const SharedScreenPicture> upright_picture;
+        bool rendered_complete = false;
         if (slot != nullptr) {
             upright_picture = std::make_shared<const SharedScreenPicture>(
                 slot->busy, slot->image->BufferRef(), slot->image->Id(), image_width, image_height, backend_,
@@ -4739,19 +4754,21 @@ private:
                                                               direct->shared->Height(), backend_, direct->released_at, layout);
             made->SetReference(upright_picture);
             entry->picture = std::move(made);
-            HoldIncomplete(*entry, image_width, image_height);
+            rendered_complete = HoldIncomplete(*entry, image_width, image_height);
         } else if (slot != nullptr) {
             entry->picture = std::move(upright_picture);
-            HoldIncomplete(*entry, image_width, image_height);
+            rendered_complete = HoldIncomplete(*entry, image_width, image_height);
         } else {
             entry->picture.reset();
         }
         if (top) {
-            const std::array<u32, 9> topology{source->paddr, source->width, source->height, source->format,
-                                            n, width, height, out_format, regs.flags};
-            if (topology != frame_skip_topology_) {
+            const FrameSkipPictureState::Identity identity{source->paddr, source->width, source->height, source->format,
+                                                          n, width, height, out_format, regs.flags, input, first_row, regs.input_size};
+            // The old image may stand in for this already-skipped turn. A new
+            // source/layout, incomplete render or missing shared slot needs a
+            // fresh complete render before any later turn may be skipped.
+            if (frame_skip_picture_state_.Update(identity, rendered_complete, skip_top_picture_, repeated != nullptr)) {
                 frame_skip_cycle_.Reset();
-                frame_skip_topology_ = topology;
             }
             // Only the source that actually produced the screen authorises skipping.
             top_source_ = source->paddr;
@@ -8657,7 +8674,9 @@ private:
     FrameSkipCycle frame_skip_cycle_;
     bool skip_top_turn_ = false, skipped_top_draws_ = false, skip_top_picture_ = false;
     u32 top_source_ = 0, last_top_width_ = 0, last_top_height_ = 0;
-    std::array<u32, 9> frame_skip_topology_{};
+    FrameSkipPictureState frame_skip_picture_state_;
+    std::shared_ptr<const SharedScreenPicture> frame_skip_repeated_picture_;
+    u32 frame_skip_repeated_width_ = 0, frame_skip_repeated_height_ = 0;
     std::string_view frame_skip_status_;
     int frame_skip_logged_level_ = 0;
     u64 frame_skip_turns_ = 0, frame_skip_selected_ = 0, frame_skip_pictures_ = 0;
@@ -8952,7 +8971,7 @@ private:
         return nullptr;
     }
 
-    void HoldIncomplete(ScaledScreen& entry, u32 width, u32 height) {
+    bool HoldIncomplete(ScaledScreen& entry, u32 width, u32 height) {
         static const bool on = [] { const char* v = std::getenv("MH4N_HOLD_INCOMPLETE"); return v == nullptr || *v != '0'; }();
         constexpr u64 kMaxHoldUs = 50000;  // (3 frames at 60 FPS, 6 at 120)
         HeldScreen* h = nullptr;
@@ -8970,7 +8989,7 @@ private:
         // independent of the short timeout used for missing shaders. Never keep a partial one.
         if (skip_top_picture_ && !last_transfer_touch_) {
             entry.picture = h->complete;
-            return;
+            return false;
         }
         h->skipped_seen = skipped_big_draws_;
         const bool complete = skipped_draws_ == h->small_seen;
@@ -8992,7 +9011,7 @@ private:
                     MH4N_LOG(Info, kLog, "a picture with draws left out (pipelines still being built) is not shown: the last "
                                          "whole one stands in ({} so far)", held_pictures_);
                 }
-                return;
+                return false;
             }
             h->expired = true;
         }
@@ -9001,6 +9020,7 @@ private:
             h->holds = 0;
             h->expired = false;
         }
+        return complete && !incomplete;
     }
     // The vertex-stage uniforms last uploaded (DrawImpl): where, from which uniforms, in which recording.
     struct VsUniformsUploaded {

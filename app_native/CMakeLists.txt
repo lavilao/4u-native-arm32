@@ -38,7 +38,9 @@ target_sources(main PRIVATE ${CHAT_SRC})
 set_property(SOURCE ${CHAT_SRC} APPEND PROPERTY INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/chat
              ${CMAKE_CURRENT_SOURCE_DIR}/third_party/secp256k1 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/secp256k1/include)
 set_source_files_properties(chat/chat_secp256k1.c PROPERTIES COMPILE_OPTIONS "-O2;-w")
-target_include_directories(main PRIVATE ${MH4N_DIR}/native/src ${MH4N_DIR}/port/src third_party/imgui_backends)
+target_include_directories(main PRIVATE ${MH4N_DIR}/native/src ${MH4N_DIR}/port/src third_party/imgui_backends
+                                       "${CMAKE_BINARY_DIR}/generated")
+add_dependencies(main mh4n_version)
 target_link_libraries(main PRIVATE mh4n::app mh4n_imgui SDL3::SDL3 android log)
 # the screens straight from the renderer's buffers (shared_screens.cpp): EGL images and fences, GLES calls on SDL's context
 target_link_libraries(main PRIVATE EGL GLESv2 nativewindow)

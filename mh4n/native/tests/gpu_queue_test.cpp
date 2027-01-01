@@ -920,7 +920,7 @@ TEST_CASE("queue/cache_saves_do_not_wait_for_busy_rendering_and_run_in_order_on_
     rig.script.entered.Wait();
     q.SaveCaches();  // returns while the earlier render command is still blocked
     CHECK(rig.script.Events() == std::vector<std::string>{"Execute 7"});
-    rig.script.gate.Signal();
+    rig.script.gate.Open();
     q.WaitIdle();
     const std::vector<std::string> expected = {"Execute 7", "SaveCaches"};
     CHECK(rig.script.Events() == expected);

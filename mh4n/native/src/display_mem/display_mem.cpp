@@ -248,11 +248,20 @@ void DisplayMemGpu::VBlank(u32 screen) {
             frame.tick = link_->runtime->Clock().Now();
         }
     }
-    if (scaled_ != nullptr && scaled_->RepeatTopScreen() && last_complete_top_) {
-        frame.top = last_complete_top_;
+    if (scaled_ != nullptr && scaled_->RepeatTopScreen()) {
+        gpu::ScaledScreens::SharedScreen repeated;
+        if (scaled_->ReadRepeatedTopScreen(repeated) == gpu::ScaledScreens::ScreenRead::Ready && repeated.picture != nullptr) {
+            present::ScreenImage image;
+            image.shared = std::move(repeated.picture);
+            image.region = repeated.region;
+            image.width = repeated.region.width;
+            image.height = repeated.region.height;
+            if (image.Valid()) frame.top = std::move(image);
+        }
+        // No complete fallback: publish no replacement. The app keeps its
+        // current image without reading the intentionally incomplete guest buffer.
     } else {
         frame.top = BuildScreen(0);
-        last_complete_top_ = frame.top;
     }
     // the touch screen while it is hidden: not built (the renderer draws neither it nor its picture then, and
     // building it from its framebuffer's memory would wait for the GPU)
