@@ -33,6 +33,7 @@ constexpr std::size_t kMaxBody = 8 << 20;
 
 // ---- a small JSON reader ----------------------------------------------------------------------------------------
 
+struct JsonMember;
 struct Json {
     enum class Type { Null, Bool, Number, String, Array, Object } type = Type::Null;
     bool boolean = false;
@@ -41,12 +42,18 @@ struct Json {
     u64 unsigned_value = 0;
     std::string text;
     std::vector<Json> items;
-    std::vector<std::pair<std::string, Json>> members;
+    std::vector<JsonMember> members;
 
     const Json* Find(const char* key) const;
 };
 
-// Instantiate pair<string, Json> only after the recursive Json type is complete.
+// vector permits an incomplete element type; pair<string, Json> queries Json's
+// constructors too early with some standard libraries. Complete the member here.
+struct JsonMember {
+    std::string name;
+    Json value;
+};
+
 const Json* Json::Find(const char* key) const {
     for (const auto& [name, value] : members) {
         if (name == key) {
