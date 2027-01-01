@@ -31,6 +31,7 @@
 
 #include <fmt/format.h>
 
+#include "display_mem/display_mem.h"
 #include "gpu/backend/rhi.h"
 #include "gpu/queue/queue_gpu.h"
 #include "gpu_capture/mgpu.h"
@@ -382,11 +383,17 @@ struct Rig {
     FakeHost host;
     std::unique_ptr<QueueGpu> queue;
 
-    explicit Rig(QueueConfig config = {}) {
+    explicit Rig(QueueConfig config = {}, bool display_wrapper = false) {
         script.host = &host;
         queue = std::make_unique<QueueGpu>(
             host,
-            [this](Host& h) { return std::unique_ptr<Gpu>(std::make_unique<FakeGpu>(h, script)); },
+            [this, display_wrapper](Host& h) {
+                std::unique_ptr<Gpu> inner = std::make_unique<FakeGpu>(h, script);
+                if (display_wrapper) {
+                    inner = std::make_unique<display_mem::DisplayMemGpu>(h, std::move(inner));
+                }
+                return inner;
+            },
             config);
     }
     QueueGpu& q() { return *queue; }
@@ -925,6 +932,33 @@ TEST_CASE("queue/cache_saves_do_not_wait_for_busy_rendering_and_run_in_order_on_
     const std::vector<std::string> expected = {"Execute 7", "SaveCaches"};
     CHECK(rig.script.Events() == expected);
     CHECK(rig.script.Threads() == std::set<std::thread::id>{q.RendererThread()});
+}
+
+TEST_CASE("queue/cache_saves_reach_the_renderer_through_the_apps_display_wrapper") {
+    WATCHDOG();
+    Rig rig({}, true);
+    QueueGpu& q = rig.q();
+    // DisplayMem seeds its register shadow while being constructed on the renderer thread.
+    {
+        std::lock_guard lock(rig.script.mutex);
+        rig.script.events.clear();
+        rig.script.event_threads.clear();
+    }
+    REQUIRE(gpu::FindGpu<display_mem::DisplayMemGpu>(&q) != nullptr);
+    REQUIRE(gpu::FindGpu<FakeGpu>(&q) != nullptr);
+    q.Execute(Cmd(kGated, 0, 0, 7));
+    rig.script.entered.Wait();
+    q.SaveCaches();
+    CHECK(rig.script.Events() == std::vector<std::string>{"Execute 7"});
+    rig.script.gate.Open();
+    q.VBlank(0);
+    q.WaitIdle();
+    const std::vector<std::string> expected = {"Execute 7", "SaveCaches", "VBlank 0"};
+    CHECK(rig.script.Events() == expected);
+    CHECK(rig.script.Threads() == std::set<std::thread::id>{q.RendererThread()});
+    // Looking through the display wrapper for cache saving must not activate the
+    // renderer's potentially blocking GPU-time read at every ordinary VBlank.
+    CHECK_FALSE(q.TakeFrameGpuTimeNs().has_value());
 }
 
 // ---- lockstep and the registered wrapper

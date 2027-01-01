@@ -475,8 +475,11 @@ void QueueGpu::WriteBackColorBuffers() {
 void QueueGpu::SaveCaches() {
     Finished(Enqueue([this] {
         ForwardTarget("SaveCaches");
-        if (Debug() != nullptr) {
-            Debug()->SaveCaches();
+        // The native app puts DisplayMemGpu between this queue and the renderer.
+        // Resolve its cache interface through wrappers on the owning thread, without
+        // enabling additional counter reads or GPU timestamp waits at every VBlank.
+        if (GpuDebug* debug = gpu::FindGpu<GpuDebug>(inner_.get())) {
+            debug->SaveCaches();
         }
     }));
 }
