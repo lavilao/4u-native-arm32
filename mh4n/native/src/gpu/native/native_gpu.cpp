@@ -5507,7 +5507,7 @@ private:
         // into the twin, which then becomes the target (CommitPingPong, once the draw is recorded): only what the twin
         // lacks outside that box is copied, not the rows that changed.
         if (pingpong_box) {
-            pingpong_ = PingPong{found, *pingpong_box};
+            pingpong_ = PingPong{found, *pingpong_box, {}};
             return found->image.get();
         }
         if (!found->twin_rows.empty()) {
@@ -7395,7 +7395,7 @@ private:
                     stream_readback_frame_ = game_frame;
                     readback_stream = true;
                 }
-                if ((sprite_take && sprite && unit_read && sprite_readbacks_ < SpriteReadbackBudget() ||
+                if (((sprite_take && sprite && unit_read && sprite_readbacks_ < SpriteReadbackBudget()) ||
                      stream_probe) &&
                     ff.color_write_mask != 0) {
                     const s32 iw = static_cast<s32>(color->image->Width()), ih = static_cast<s32>(color->image->Height());

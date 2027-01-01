@@ -31,7 +31,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DMH4N_TESTS=ON -DMH4N_WERROR=ON
           cmake --build build/renderer-tests --parallel 2 --target \
             gpu_resident_vertices_test gpu_frame_skip_test display_mem_test gpu_backend_core_test gpu_pipeline_test \
-            gpu_tev_test gpu_vertex_test gpu_shader_test gpu_compose_test
+            gpu_tev_test gpu_vertex_test gpu_shader_test gpu_compose_test -- -k 0
       - name: Check cache lifetimes, shader output, pipelines and vertex loading
         env:
           MH4N_REQUIRE_VULKAN: '1'
