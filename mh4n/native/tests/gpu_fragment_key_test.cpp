@@ -254,6 +254,17 @@ TEST_CASE("key/lod_free_is_a_read_unit_with_one_filter") {
     r[freg::kTexture0 + freg::kTextureParams] = (1u << 1) | (1u << 2);
     r[freg::kTexture0 + freg::kTextureLod] = (3u << 16) | (1u << 24);  // levels 1 to 3: the renderer binds level 0 alone
     CHECK(KeyOfState(*state).texture.lod_free(0) == 1);
+    // with mipmaps (SetTextureLevels) the image has those levels: the lookup chooses its level, unless max_level is 0
+    SetTextureLevels(true);
+    CHECK(KeyOfState(*state).texture.lod_free(0) == 0);
+    r[freg::kTexture0 + freg::kTextureLod] = 1u << 24;  // max_level 0 (min_level 1): level 0 alone, whatever the LOD
+    CHECK(KeyOfState(*state).texture.lod_free(0) == 1);
+    r[freg::kTexture0 + freg::kTextureLod] = 2u << 16;
+    r[freg::kTexture0 + freg::kTextureParams] = 1u << 1;  // two filters: never LOD-free
+    CHECK(KeyOfState(*state).texture.lod_free(0) == 0);
+    SetTextureLevels(false);
+    r[freg::kTexture0 + freg::kTextureParams] = (1u << 1) | (1u << 2);
+    CHECK(KeyOfState(*state).texture.lod_free(0) == 1);  // off again: as before
 }
 
 TEST_CASE("key/the_canonical_rule") {

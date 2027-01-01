@@ -1,0 +1,3 @@
+// <NAME>-updater.exe's manifest (update_helper.manifest): it runs as the user who ran the game (asInvoker: never an
+// administrator's prompt), sees long paths, and Windows doesn't take it for an installer. The same file in the four ports.
+1 24 "update_helper.manifest"

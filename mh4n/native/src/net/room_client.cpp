@@ -252,6 +252,8 @@ void Client::Impl::Dispatch(const std::shared_ptr<Session>& s, const ENetPacket*
         event.message.resize(std::min(event.message.find('\0'), event.message.size()));
         std::lock_guard lock(mutex);
         if (Current(*s)) {
+            // (who and how long, never what: a log a player shares keeps the room's talk out)
+            MH4N_LOG(Info, kLog, "room: a chat line from {} ({} bytes)", event.nickname, event.message.size());
             PushEvent(std::move(event));
             Touch();
         }
@@ -274,6 +276,12 @@ void Client::Impl::Dispatch(const std::shared_ptr<Session>& s, const ENetPacket*
         }
         std::lock_guard lock(mutex);
         if (Current(*s)) {
+            MH4N_LOG(Info, kLog, "room: {} {}", event.nickname,
+                     status == kStatusMemberJoin     ? "joined"
+                     : status == kStatusMemberLeave  ? "left"
+                     : status == kStatusMemberKicked ? "was kicked"
+                     : status == kStatusMemberBanned ? "was banned"
+                                                     : "was unbanned");
             PushEvent(std::move(event));
             Touch();
         }

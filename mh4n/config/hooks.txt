@@ -19,6 +19,10 @@
 0x0065c18c aQuest::playing            # skip: cut the wait after a quest short when the tap did nothing (weapon drawn)
 0x00ae65a4 nLayout::objectConstants    # wide render: move the HUD's side objects out to the screen's edges
 0x00b92e24 QuestHud::updatePanels      # touch overlay: show only the map while the quest's touch panels are up
+0x00827524 uEnemy::netReceive         # small monsters synced: a small monster's message dropped on its master and from another area (online.cpp)
+0x001091f4 svcGetThreadId            # the game thread's ~790 calls a frame (the job loop 0x00bfa7ec): the kernel's own look-up in place, no system call (hooks.cpp GetThreadIdHook; gamethread.md)
+0x0010ed68 __rt_memcpy_w             # the C library's word copy, thousands of calls a frame: the host's memcpy, the registers and flags left as its code leaves them (hooks.cpp MemcpyHook; gamethread.md)
+0x00921f3c uEnemy::addPartDamage     # damage numbers "By hit" (hunt_aids.cpp): the hit step 0x00be9c14 hands each hit's total to it (its only caller, at 0x00bebe28) with the attack in r4 (+0x06 how well it landed, +0x3a 0x1d fixed, +0x40 the elements, +0x4c the affinity roll) and its raw and element parts in s16 / s18
 # Screen filters: the engine's post-processing passes, render(this, cDraw*) of each uFilter class
 # (docs/research/screen-filters.md); the port can skip a pass (mh4u.ini bloom, motion_blur, ...)
 # or log which ones draw (trace_filters)

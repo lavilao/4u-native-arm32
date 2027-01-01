@@ -168,6 +168,8 @@ struct GuestMemoryOptions {
 // fiber and ClearFaultContext() when it switches out. thread_local, so one per host thread.
 void SetFaultContext(const void* rctx, u32 thread_id);
 void ClearFaultContext();
+// (a guest thread's RCtx going away: no longer the one GuestLastCall reads)
+void ForgetFaultContext(const void* rctx);
 
 // Formats the line the fault handler writes to stderr, without allocating (async-signal-safe):
 //   mh4n: bad guest memory access: <read|write|access> at 0x<addr> (guest thread <id>, lr 0x<lr>)

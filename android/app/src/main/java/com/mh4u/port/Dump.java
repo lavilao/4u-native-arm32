@@ -20,6 +20,7 @@ final class Dump {
 
     static final class Ncch {
         long base, programId, exefsOffset, exefsSize, romfsOffset, romfsSize, ciaTitleId;
+        long contentSize;  // (the whole NCCH, its header's: a file shorter than base + this was cut short)
         int exheaderSize, ciaVersion;
         boolean noCrypto, cia;
     }
@@ -75,6 +76,7 @@ final class Dump {
         n.romfsOffset = le32(h, 0x1B0) * unit;
         n.romfsSize = le32(h, 0x1B4) * unit;
         n.noCrypto = (h[0x188 + 7] & 0x04) != 0;
+        n.contentSize = le32(h, 0x104) * unit;
         if (!n.noCrypto) n.noCrypto = romfsPlain(f, n);
         return n;
     }
@@ -256,6 +258,43 @@ final class Dump {
         } catch (IOException e) {
             throw new Problem(t("No se pudieron leer los archivos del juego: ", "The game's files could not be read: ") + e.getMessage());
         }
+    }
+
+    /**
+     * Why a game or update file can't be built or played from, said before anything is made (fix1208): encrypted (the
+     * build stopped at "Read your game files" with a message the screen didn't say) or cut short (a copy that didn't
+     * finish: the build went on for up to three hours and the game then stopped on its error screen, ERR:F 0x001031C8).
+     * The game's own NCCH counts, its header's size against the file's (a trimmed .3ds, whose padding and other
+     * partitions are gone, is whole). Null when it looks whole and decrypted, or isn't a game file at all (the folder's
+     * checks say that).
+     */
+    String unusable(File file) {
+        try (RandomAccessFile f = new RandomAccessFile(file, "r")) {
+            Ncch n = find(f);
+            String name = file.getName();
+            if (!n.noCrypto)
+                return t(name + " está cifrado. El port solo lee una copia descifrada, la tuya; la app no descifra nada.",
+                         name + " is encrypted. The port only reads a decrypted copy of your own; the app decrypts nothing.");
+            long end = n.base + n.contentSize, have = f.length();
+            if (n.contentSize > 0 && end > have)
+                return t(name + " está cortado: tiene " + (have >> 20) + " MB de " + (end >> 20) + " MB. La copia no terminó (o se "
+                         + "cortó al pasarla al teléfono): vuelve a copiarlo entero a la carpeta y elígela de nuevo. Con el "
+                         + "archivo cortado, el código se crearía igual y el juego se cerraría al empezar.",
+                         name + " is cut short: " + (have >> 20) + " MB of " + (end >> 20) + " MB. The copy didn't finish (or was cut "
+                         + "when it was moved to the phone): copy it whole to the folder again and choose the folder again. With "
+                         + "the file cut short, the code would be built anyway and the game would close as it starts.");
+        } catch (Problem p) {
+            return p.getMessage().contains(t("cortada", "cut short")) ? file.getName() + ": " + p.getMessage() : null;  // (cut in its headers)
+        } catch (IOException e) {
+            return null;
+        }
+        return null;
+    }
+
+    /** The cut-short and encrypted checks, worded for a notice's title. */
+    String unusableTitle(String why) {
+        return why.contains(t("cifrado", "encrypted")) ? t("TU COPIA ESTÁ CIFRADA", "YOUR COPY IS ENCRYPTED")
+                                                     : t("TU COPIA ESTÁ CORTADA", "YOUR COPY IS CUT SHORT");
     }
 
     private static void write(File to, byte[] bytes) throws IOException {

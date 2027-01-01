@@ -134,6 +134,10 @@ bool AreQuaternionsOpposite(const float (&a)[4], const float (&b)[4]);
 class TriangleBatch {
 public:
     void Clear() { vertices_.clear(); }
+    // (render2) Triangles made elsewhere (the command lists' decoding thread, gpu/native/pica_front.h), as AddTriangle made
+    // them: the batch made of them, or them added after it.
+    void Assign(const HardwareVertex* v, size_t n) { vertices_.assign(v, v + n); }
+    void Append(const HardwareVertex* v, size_t n) { vertices_.insert(vertices_.end(), v, v + n); }
     // RasterizerAccelerated::AddTriangle.
     void AddTriangle(const OutputVertex& v0, const OutputVertex& v1, const OutputVertex& v2);
 

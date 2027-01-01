@@ -6,6 +6,8 @@
 // Shown are the weapons the player has (in the box or worn), the one the Smithy shows, the ones before them in their
 // line (named: the way there), and, one step on from each of those, the ones they upgrade into, as "?" (unnamed): the
 // tree reveals nothing beyond the next step. Read-only: nothing here changes the game.
+// v11 (D4, the suggestion "show the next upgrades, not ?"): with `reveal` (the option weapon_tree_reveal, off as it
+// comes) the whole line is named, the weapons ahead of what is known marked kAhead instead of "?".
 #pragma once
 
 #include <algorithm>
@@ -70,6 +72,7 @@ enum NodeFlags : unsigned {
     kSelected = 4,   // the one the Smithy shows
     kNext = 8,       // one step on from a known one: shown as "?"
     kPast = 16,      // before a known one in its line: named, not had
+    kAhead = 32,     // (reveal) ahead of the known ones: named, not had, where it would be "?" or beyond it
 };
 
 struct Node {
@@ -86,8 +89,8 @@ struct View {
 };
 
 // The tree of weapon `selected` of class `c`, with `owned` (by id: 1 a copy in the box) and `worn` (the id worn, -1
-// none of the class). Empty when `selected` is not a real weapon of the class.
-inline View Build(const Class& c, int selected, const std::vector<std::uint8_t>& owned, int worn) {
+// none of the class). Empty when `selected` is not a real weapon of the class. `reveal`: every weapon of the line named.
+inline View Build(const Class& c, int selected, const std::vector<std::uint8_t>& owned, int worn, bool reveal = false) {
     View v;
     const int n = static_cast<int>(c.weapons.size());
     if (selected < 0 || selected >= n || !c.weapons[selected].real) return v;
@@ -123,6 +126,9 @@ inline View Build(const Class& c, int selected, const std::vector<std::uint8_t>&
     }
     for (int i = 0; i < n; ++i)
         if (named[i] && !(flag[i] & (kOwned | kWorn | kSelected))) flag[i] |= kPast;
+    if (reveal)
+        for (int i = 0; i < n; ++i)
+            if (in_line[i] && !named[i]) named[i] = 1, flag[i] |= kAhead;
     // the nodes, depth first; a "?" one step on from each named one
     std::vector<int> index(n, -1);
     int next_row = 0;

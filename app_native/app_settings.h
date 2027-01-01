@@ -3,7 +3,8 @@
 // android_main.cpp and ui.cpp read them. An INI file of [Sections] and `Key = value` lines; its comments, its order and
 // the keys this build doesn't know stay as they are when it is written again.
 //
-//   [Graphics]  RenderScale = 100|75|50|0 (the 3D resolution, as MHGU's: a percent of the phone's own, 0 the 3DS's;
+//   [Graphics]  RenderScale = 200|150|125|100|75|50|33|0 (the 3D resolution, as MHGU's: a percent of the phone's own, 0 the
+//               3DS's; above 100 supersampling, kRenderScaleMax;
 //               render_scale_times makes it the runtime's --scale; next start)
 //               LowEnd = off|on|toaster (the preset's choice, as the panel last set it), FpsCounter = on|off,
 //               Shadows = on|off (at once: app_live.h), AdrenoFix = auto|off (first_run.h adreno_fix_applies; next start),
@@ -59,6 +60,10 @@ unsigned app_settings_version();
 // 1080: 5x; 1440: 6x), below it the nearest one, and 0 is the 3DS's (1x). The window's size (landscape or not) is
 // android_main's, given once to app_set_window_size.
 inline constexpr int kRenderScaleDefault = 100;
+// v11 (B7, as the MHGU port's RENDER_SCALE_MAX): above 100 % the picture is drawn bigger than the screen and scaled down to
+// it (supersampling: smoother edges, the GPU's work and memory up to 4 times 100 %'s), at the player's own risk; never more
+// than the renderer's 10x (render_scale_times) nor what the GPU can draw (gpu_scale_limit)
+inline constexpr int kRenderScaleMax = 200;
 void app_set_window_size(int w, int h);
 int render_scale_times(int percent);
 // What the renderer draws a 3D resolution at, the Adreno fix's floor taken in (first_run.h; `adreno_fix`: AdrenoFix is
@@ -67,6 +72,16 @@ int render_scale_times(int percent);
 int render_scale_used(int percent, bool adreno_fix);
 // AdrenoFix as mh4u-app.ini has it: auto (true) unless "off"
 bool app_adreno_fix();
+
+// (v11, B8: the suggestion "Extended heat limits"; 1.2: No limit) the heat limit, in heat_limit.txt beside mh4u-app.ini
+// ("high", "none"; anything else or no file: normal), a file of its own because the app's Java side writes it too (the
+// builder's screen) and reads it (BuilderService's heat rule: HeatLimit.java). High, for a device with a fan: the game
+// keeps the frames before the heat (perf_hint.h perf_hint_set_heat_limit) and the phone build allows more heat. None (No
+// limit, the player's own risk): the game eases off for no heat of ours and the phone build neither slows down nor pauses
+// for it; Android's and the maker's own slowing down stays. Normal as the app comes
+enum { HEAT_NORMAL = 0, HEAT_HIGH = 1, HEAT_NONE = 2 };
+int app_heat_limit();
+bool app_heat_limit_store(int level);  // false when it can't be written
 
 // Low-end mode, as MHGU's ([Graphics] LowEnd; the settings' preset, and a weak phone's first start, first_run.h). On: frames
 // before looks: low_end_fps() (60, or 30 on a phone without a fast core), the 3D resolution at most kLowEndScale %, the
@@ -87,6 +102,8 @@ inline constexpr const char* kLowEndFilters[] = {"bloom", "motion_blur", "depth_
 // LowEnd's text (off|on|toaster|brick, and the switch's 0/1/true/false of older files) as LOW_END_*
 int app_low_end_level(const std::string& text);
 
+// [Colour] Vignette = 0..100 (v11: the top screen's corners darker, vignette.h; 0 off as it comes, not in the presets).
+// [Graphics] Upscale = smooth|fsr1|sgsr (fsr1.h; the PC's sharp and nearest too), Fsr1Sharpness = 0..100 (either's).
 // [Colour] Hue (-180..180), Temperature, Tint, Brightness, Contrast, Saturation, Gamma (-100..100): the colour filter
 // (colour_filter.h, shared_screens.cpp), each 0 when the file doesn't have it. Graphics & Audio > Colour writes them.
 struct ColourAdjust;

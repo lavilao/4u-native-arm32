@@ -187,7 +187,8 @@ static inline const char* settings_text(int language, const char* english) {
         {"Chat button", "Botón del chat"},  // (1.0.2: the chat's button, in the layout editor)
         {"The chat button: drag to move, a pinch or - / + for its size  -  Reset puts it back",
          "El botón del chat: arrastra para moverlo, pellizca o usa - / + para su tamaño  -  Restablecer lo devuelve"},
-        {"Weapon tree button", "Botón del árbol de armas"},  // (1.0.2: its row in Buttons on the screen)
+        {"Weapon tree button", "Botón del árbol de armas"},
+        {"Confirm and Back in menus", "Confirmar y Volver en menús"},  // (v11, E2)  // (1.0.2: its row in Buttons on the screen)
         {"Left stick click", "Clic de la palanca izquierda"},
         {"Guild Cards", "Tarjetas del Gremio"},
         {"Gestures", "Gestos"},
@@ -525,6 +526,9 @@ static inline const char* settings_text(int language, const char* english) {
         {"Move to skip the flex", "Moverse corta la pose"},
         {"B cancels sharpening", "B cancela el afilado"},
         {"No time limit on rewards", "Recompensas sin tiempo"},
+        {"Skip scenes with A", "Saltar escenas con A"},
+        {"Monster health", "Vida de los monstruos"},
+        {"Eat and drink faster", "Comer y beber más rápido"},
         {"Added %d cheat(s) from %s. They are off: turn on the ones you want, then save.",
          "Se agregaron %d truco(s) de %s. Están apagados: activa los que quieras y luego guarda."},
         // Menu Options
@@ -687,6 +691,21 @@ static inline const char* settings_text(int language, const char* english) {
         {"Puts a profile from a .zip made with Export in this slot, with its pictures.",
          "Pone en este espacio un perfil de un .zip hecho con Exportar, con sus imágenes."},
         {"Exported: %s", "Exportado: %s"},
+        // (1.2: a profile of another port's, converted: profile_port.h; the four ports' the same)
+        {"Import from another game", "Importar de otro juego"},
+        {"Brings a profile of MHGU, MHXX, MH4U or MH3U on this device into this slot: the buttons both games have go where they were, with their pictures, and the page says which ones this game hasn't.",
+         "Trae a este espacio un perfil de MHGU, MHXX, MH4U o MH3U de este dispositivo: los botones que tienen los dos juegos van donde estaban, con sus imágenes, y la página dice cuáles no tiene este juego."},
+        {"Into profile %d. Found on this device:", "Para el perfil %d. Encontrados en este dispositivo:"},
+        {"Its buttons into this slot, where they were in that game, with their pictures. A second tap if the slot already holds a profile.",
+         "Sus botones a este espacio, donde estaban en ese juego, con sus imágenes. Un segundo toque si el espacio ya tiene un perfil."},
+        {"No profiles of the other games on this device yet. From 1.2 each game keeps a copy of its profiles in Documents/<game>/profiles; a .zip made with Export works too (Choose a file).",
+         "Todavía no hay perfiles de los otros juegos en este dispositivo. Desde la 1.2 cada juego guarda una copia de sus perfiles en Documentos/<juego>/profiles; también sirve un .zip hecho con Exportar (Elegir un archivo)."},
+        {"Choose a file", "Elegir un archivo"},
+        {"A .zip made with Export in any of the four games: another game's is converted, as the ones above.",
+         "Un .zip hecho con Exportar en cualquiera de los cuatro juegos: el de otro juego se convierte, como los de arriba."},
+        {"Look again", "Buscar de nuevo"},
+        {"From %s: %d controls into profile %d.", "De %s: %d controles al perfil %d."},
+        {"Not in this game:", "No están en este juego:"},
         {"Imported into profile %d", "Importado en el perfil %d"},
         {"That .zip is not a control profile of this game.", "Ese .zip no es un perfil de controles de este juego."},
         {"That .zip has files that would go outside its folder: it was not imported.",
@@ -754,6 +773,7 @@ static inline const char* settings_text(int language, const char* english) {
         {"Touch controls hidden: long-press an empty spot to show them again.", "Controles táctiles ocultos: mantén apretado un lugar vacío para volver a verlos."},
         {"You can turn this off in Settings › Controls › Touch controls.", "Puedes desactivarlo en Opciones › Controles › Controles táctiles."},
         {"Long press hides the controls", "Pulsación larga oculta los controles"},
+        {"Move the HUD for touch", "Acomodar el HUD para el táctil"},
         {"Slide between buttons: both pressed", "Deslizar entre botones: los dos apretados"},
         {"Camera smoothing", "Suavizado de la cámara"},
         {"Pictures (.png, .bmp)", "Imágenes (.png, .bmp)"},
@@ -821,6 +841,31 @@ static inline const char* settings_text(int language, const char* english) {
         {"The full list is in the log: System › Your game › Share log.",
          "La lista completa está en el registro: Sistema › Tu partida › Compartir registro."},
         {"Check again", "Volver a comprobar"},
+        // (1.1: the controls' group: the profiles' names, the pictures by name and their letters; the MHGU port's the same)
+        {"Profile %d: %s", "Perfil %d: %s"},
+        {"Name", "Nombre"},
+        {"Profile name", "Nombre del perfil"},
+        {"Named", "Nombrado"},
+        {"No name", "Sin nombre"},
+        {"A name of your own for this profile, shown in the list (Bow, Lance, Emulator...).",
+         "Un nombre tuyo para este perfil, que se ve en la lista (Arco, Lanza, Emulador...)."},
+        {"Letters: on", "Letras: sí"},
+        {"Auto-run button", "Botón de correr solo"},
+        {"Item wheel", "Rueda de objetos"},  // (1.2: item_wheel_ui.h)
+        {"Use the item picked on the wheel", "Usar el objeto elegido en la rueda"},
+        {"Item wheel button", "Botón de la rueda de objetos"},
+        {"Wheel size", "Tamaño de la rueda"},  // (1.2.1: the item wheel's size and place, touch.cpp's editor too)
+        {"Wheel horizontal position", "Posición horizontal de la rueda"},
+        {"Wheel vertical position", "Posición vertical de la rueda"},
+        {"Item wheel: where it opens", "Rueda de objetos: dónde aparece"},
+        {"fits", "cabe"},
+        {"The item wheel: drag it where it should open, a pinch or - / + for its size  -  Reset puts it back in the middle",
+         "La rueda de objetos: arrástrala adonde quieras que se abra, pellizca o usa - / + para su tamaño  -  Restablecer la devuelve al centro"},
+        {"Letters: off", "Letras: no"},
+        {"Page %d of %d. Added named %s.png, a picture goes here by itself; %s-%s.png, with that weapon only.",
+         "Página %d de %d. Agregada con el nombre %s.png, una imagen va acá sola; %s-%s.png, solo con esa arma."},
+        {"Sets to share: a picture named after a button goes on it by itself when you add it, and the Add pictures screen adds a whole folder at once. The name is the button's, as the editor's Picture window says: attack.png, dodge.png, guard.png, sheathe.png, stick.png, stick_knob.png, menupad.png, ml.png, combo1.png... With a weapon in front, it shows only with that weapon in hand: gs, ls, sns, db, hammer, hh, lance, gl, sa, cb, ig, lbg, hbg, bow, prowler (bow-fire.png, gs-attack.png). Export a profile to share it with its pictures.",
+         "Juegos para compartir: una imagen con el nombre de un botón va sola a ese botón al agregarla, y la pantalla de agregar imágenes agrega una carpeta entera de una vez. El nombre es el del botón, como lo dice la ventana Imagen del editor: attack.png, dodge.png, guard.png, sheathe.png, stick.png, stick_knob.png, menupad.png, ml.png, combo1.png... Con un arma adelante, se ve solo con esa arma en la mano: gs, ls, sns, db, hammer, hh, lance, gl, sa, cb, ig, lbg, hbg, bow, prowler (bow-fire.png, gs-attack.png). Exporta un perfil para compartirlo con sus imágenes."},
     };
     for (unsigned i = 0; i < sizeof messages / sizeof *messages; ++i)
         if (!strcmp(english, messages[i].en)) return messages[i].es;

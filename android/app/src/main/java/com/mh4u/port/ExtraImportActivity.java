@@ -118,7 +118,7 @@ public class ExtraImportActivity extends Activity {
             c.setPadding(Look.dp(this, 18), 0, 0, 0);
         }
         c.addView(Look.text(this, title, 13, Look.GOLD, true));
-        TextView t = Look.text(this, body, 13, Look.CREAM, false);
+        TextView t = Look.text(this, body, 13, Look.TEXT, false);
         t.setPadding(0, Look.dp(this, 4), 0, 0);
         t.setLineSpacing(Look.dp(this, 1), 1);
         c.addView(t);
@@ -139,7 +139,7 @@ public class ExtraImportActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         page.addView(title);
         TextView intro = Look.text(this, es ? "Trae las misiones de evento y el DLC que ya tienes, de un emulador o de una copia de tu consola."
-                                            : "Bring the event quests and the DLC you already have, from an emulator or a backup of your console.", 14, Look.CREAM, false);
+                                            : "Bring the event quests and the DLC you already have, from an emulator or a backup of your console.", 14, Look.TEXT, false);
         intro.setGravity(Gravity.CENTER);
         intro.setPadding(0, Look.dp(this, 2), 0, Look.dp(this, 8));
         page.addView(intro);
@@ -171,7 +171,7 @@ public class ExtraImportActivity extends Activity {
         page.addView(columns);
         TextView own = Look.text(this, es ? "La app no incluye ni descarga DLC ni misiones de evento: los traes tú, bajo tu responsabilidad."
                                           : "The app includes no DLC or event quests and downloads none: you bring your own, at your own risk.",
-                12, Look.CREAM, false);
+                12, Look.TEXT, false);
         own.setGravity(Gravity.CENTER);
         own.setAlpha(.75f);
         own.setPadding(0, Look.dp(this, 10), 0, 0);
@@ -181,7 +181,7 @@ public class ExtraImportActivity extends Activity {
         scroll.addView(page);
         LinearLayout whole = new LinearLayout(this);
         whole.setOrientation(LinearLayout.VERTICAL);
-        whole.setBackgroundColor(Look.WINE);
+        whole.setBackgroundColor(Look.PAGE);
         whole.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         status = Look.text(this, "", 14, Look.GOLD, false);
         status.setGravity(Gravity.CENTER);

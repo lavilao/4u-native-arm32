@@ -110,11 +110,11 @@ final class FolderBrowser {
         }
         box.addView(tabs);
         String shown = dir.getAbsolutePath().substring(root.getAbsolutePath().length());
-        TextView where = Look.text(a, shown.isEmpty() ? "/" : shown, 13, Look.CREAM, false);
+        TextView where = Look.text(a, shown.isEmpty() ? "/" : shown, 13, Look.TEXT, false);
         where.setPadding(Look.dp(a, 4), Look.dp(a, 2), Look.dp(a, 4), Look.dp(a, 4));
         box.addView(where);
         boolean holds = mark.holds(dir);
-        TextView line = Look.text(a, hint.text(dir, holds), 13, holds ? Look.GOLD : Look.CREAM, holds);
+        TextView line = Look.text(a, hint.text(dir, holds), 13, holds ? Look.GOLD : Look.TEXT, holds);
         line.setPadding(Look.dp(a, 4), 0, Look.dp(a, 4), Look.dp(a, 6));
         box.addView(line);
         // the folders here
@@ -139,7 +139,7 @@ final class FolderBrowser {
             }
         }
         if (kids == null || kids.length == 0) {
-            TextView none = Look.text(a, es ? "(no hay carpetas)" : "(no folders)", 13, Look.CREAM, false);
+            TextView none = Look.text(a, es ? "(no hay carpetas)" : "(no folders)", 13, Look.TEXT, false);
             none.setPadding(Look.dp(a, 6), Look.dp(a, 8), Look.dp(a, 6), Look.dp(a, 8));
             list.addView(none);
         }
@@ -149,18 +149,19 @@ final class FolderBrowser {
         // use it, Android's picker, cancel
         LinearLayout row = new LinearLayout(a);
         row.setGravity(Gravity.CENTER);
+        row.setBaselineAligned(false);
         row.setPadding(0, Look.dp(a, 8), 0, 0);
         Button ok = Look.button(a, es ? "Usar esta carpeta" : "Use this folder", true);
         ok.setOnClickListener(v -> { d.dismiss(); use.folder(here); });
-        row.addView(ok, buttonParams(a));
+        row.addView(ok, buttonParams(a, ok));
         if (system != null) {
             Button other = Look.button(a, es ? "Selector de Android" : "Android's picker", false);
             other.setOnClickListener(v -> { d.dismiss(); system.run(); });
-            row.addView(other, buttonParams(a));
+            row.addView(other, buttonParams(a, other));
         }
         Button cancel = Look.button(a, es ? "Cancelar" : "Cancel", false);
         cancel.setOnClickListener(v -> d.dismiss());
-        row.addView(cancel, buttonParams(a));
+        row.addView(cancel, buttonParams(a, cancel));
         box.addView(row);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setContentView(box);
@@ -181,8 +182,9 @@ final class FolderBrowser {
         return lp;
     }
 
-    private static LinearLayout.LayoutParams buttonParams(Context c) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Look.dp(c, 44));
+    /** (1.2) Each button a share of the row, as high as its label needs (Look.fit: "Cancelar" was cut on a 4:3 screen). */
+    private static LinearLayout.LayoutParams buttonParams(Context c, Button b) {
+        LinearLayout.LayoutParams lp = Look.fit(c, b, 0, 1, 44);
         lp.setMargins(Look.dp(c, 5), 0, Look.dp(c, 5), 0);
         return lp;
     }

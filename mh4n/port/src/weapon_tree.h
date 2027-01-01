@@ -39,7 +39,8 @@ constexpr int kFirstType = 7, kClasses = 14;
 
 /// The options (mh4u.ini, the app, the runner's --set): weapon_tree (on unless off: the Smithy's state read for the
 /// app's button), weapon_tree_trace (tests: a line each time the weapon shown changes, with the tree as text) and
-/// weapon_tree_states (tests: "all", the default, or the Smithy's states whose list counts, "3 8").
+/// weapon_tree_states (tests: "all", the default, or the Smithy's states whose list counts, "3 8"), and (v11)
+/// weapon_tree_reveal (off unless on: the whole line named instead of the next step as "?", weapon_tree_view.h).
 /// False for another key.
 bool SetOption(const std::string& key, const std::string& value);
 bool On();

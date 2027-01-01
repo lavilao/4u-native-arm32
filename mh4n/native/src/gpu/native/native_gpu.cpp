@@ -20,6 +20,7 @@
 //
 // `--gpu native` (N2-08). See native_gpu.h for the order of a draw and what the render targets are.
 #include "gpu/native/native_gpu.h"
+#include "gpu/native/pica_front.h"
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,8 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -50,6 +53,7 @@
 #include "gpu/backend/vulkan_access.h"
 #include "gpu/cpuvertex/cpu_vertex.h"
 #include "mh4n/ab_switches.h"
+#include "mh4n/render2.h"
 #include "gpu/cpuvertex/primitive_assembly.h"
 #include "gpu/cpuvertex/shader_interpreter.h"
 #include "gpu/cpuvertex/triangle_batch.h"
@@ -89,6 +93,7 @@ namespace {
 constexpr const char* kLog = "NativeGpu";
 
 std::atomic<bool> g_shadows{true};  // SetShadows
+std::atomic<bool> g_mipmaps{true};  // SetMipmaps (the setting; Mipmaps(): MH4N_MIPMAPS taken in)
 std::atomic<int> g_ps1_textures{0};  // SetPs1Textures (0 to 4)
 std::atomic<bool> g_ps1_geometry{false};  // SetPs1Geometry
 std::atomic<bool> g_text_outline{false};  // SetTextOutline
@@ -160,6 +165,8 @@ constexpr u64 kHdRoomIdlePictures = 300;
 constexpr u32 kMaxDrawsPerRecording = 256;
 constexpr u32 kMaxDrawsPerRecordingHard = 512;
 constexpr u32 kVsUniformAllocation = 2048;  // PicaUniformData (1,616) padded to 1,792, then VertexUniformData (32)
+constexpr u64 kVertexCacheMb = 24;           // the vertex cache's room (VcLookup; MH4N_VERTEX_CACHE_MB)
+constexpr u64 kVertexCacheMin = 512;         // ... the smallest buffer it keeps (bytes)
 
 enum class ColorFormat : u32 { RGBA8 = 0, RGB8 = 1, RGB5A1 = 2, RGB565 = 3, RGBA4 = 4 };
 enum class DepthFormat : u32 { D16 = 0, D24 = 2, D24S8 = 3 };
@@ -797,6 +804,10 @@ struct TexImage {
     bool hd_ready = false;  // its pixels uploaded: the same file's are never read again for it
     u32 width = 0, height = 0;  // the image's size (a pack's texture: its file's)
     std::array<u32, 6> generation{};  // of the cache's decoded face the image holds
+    // (mipmaps) the image's levels, and the generation of each face's level 1 on that it holds (face i's level n at
+    // i * (levels - 1) + n - 1); 1 and empty for a level 0 alone
+    u32 levels = 1;
+    std::vector<u32> level_generation;
     u64 bytes = 0;
     u64 stamp = 0;  // the recording that last bound it
     u64 used_frame = 0;  // the frame (the texture cache's count of screen pictures) that last bound it
@@ -817,6 +828,37 @@ struct Ps1Image {
 
 // The size of a texture side at 1/2^shift: at least one texel
 inline u32 Ps1Side(u32 side, u32 shift) { return std::max<u32>(1, side >> shift); }
+
+// MIPMAPS (SetMipmaps). The levels of a texture are in memory right after its level 0, each at half the width and height of
+// the one before (Azahar's SurfaceParams, its mipmap offsets): the levels a unit reads are 1 + its lod word's max_level, as
+// many of them as are a whole number of 8x8 tiles (the decoder's and the PICA's smallest texture; Azahar refuses the whole
+// texture past that, here the levels stop there: a 16x16 texture with max_level 3 has 16x16 and 8x8).
+inline u32 MipLevelsOf(u32 width, u32 height, u32 max_level) {
+    u32 levels = 1;
+    while (levels <= max_level && texture::IsValidSize(width >> levels, height >> levels)) {
+        ++levels;
+    }
+    return levels;
+}
+// Level n of the texture whose level 0 is `key`: after the n levels before it, at 1/2^n of its size
+inline texture::CacheKey MipLevelKey(const texture::CacheKey& key, u32 n) {
+    u32 paddr = key.paddr;
+    for (u32 l = 0; l < n; ++l) {
+        paddr += static_cast<u32>(texture::EncodedBytes(key.format, key.width >> l, key.height >> l));
+    }
+    return texture::CacheKey{paddr, key.format, key.width >> n, key.height >> n};
+}
+// The bytes of a texture's first `levels` levels in memory, and of their RGBA8 texels in an image
+inline u64 MipChainBytes(texture::Format format, u32 width, u32 height, u32 levels) {
+    u64 bytes = 0;
+    for (u32 l = 0; l < levels; ++l) bytes += texture::EncodedBytes(format, width >> l, height >> l);
+    return bytes;
+}
+inline u64 MipImageBytes(u32 width, u32 height, u32 levels) {
+    u64 bytes = 0;
+    for (u32 l = 0; l < levels; ++l) bytes += u64{width >> l} * (height >> l) * 4;
+    return bytes;
+}
 
 // The decoder's RGBA8 texels of a width x height texture at 1/2^shift of its size (Ps1Side of each side): each output texel the
 // average of the input block it covers, rounded. Same row order as the input.
@@ -844,7 +886,7 @@ void Ps1Downscale(const std::vector<u8>& rgba, u32 width, u32 height, u32 shift,
 
 // ---- the GPU --------------------------------------------------------------------------------------------------------
 
-class Impl final : public NativeGpu, public pica::Backend, public ScaledScreens {
+class Impl final : public NativeGpu, public pica::Backend, public ScaledScreens, public AheadGpu {
 public:
     Impl(Host& host, const NativeOptions& options)
         : host_(host), options_(options), gx_(host), processor_(host, *this), registry_(&fragment::FeatureRegistry::Global()),
@@ -875,11 +917,26 @@ public:
     void Execute(const GxCommand& command) override {
         FlushHeldCpuDraw();
         if ((command.words[0] & 0xFF) == 1) {  // SubmitCmdList
-            const u32 vaddr = command.words[1];
-            const u32 paddr = vaddr == 0 ? 0 : host_.VirtualToPhysical(vaddr).value_or(vaddr);
             pacing::Mark(pacing::kRenderListIn, command.words[2] / 4);
             const u64 draws_before = frame_.draws;
-            processor_.SubmitGxCmdList(paddr, command.words[2]);
+            if (front_on_.load(std::memory_order_acquire) && !AheadSyncTest()) {
+                ReplayAhead();  // (render2: decoded already, on the decoding thread)
+            } else {
+                const u32 vaddr = command.words[1];
+                const u32 paddr = vaddr == 0 ? 0 : host_.VirtualToPhysical(vaddr).value_or(vaddr);
+                vc_list_paddr_ = paddr, vc_list_bytes_ = command.words[2];
+                if (VcCheck() != 0 && ++vc_lists_told_ <= 12) {
+                    MH4N_LOG(Info, kLog, "vertex cache check: a command list at {:08x} (+{:x}), words {:08x} {:08x} {:08x} {:08x} {:08x}",
+                             paddr, command.words[2], command.words[0], command.words[3], command.words[4], command.words[5],
+                             command.words[6]);
+                }
+                if (AheadSyncTest() && EnsureFront()) {
+                    front_->PushList(paddr, command.words[2]);  // (the test's way: decoded there now, then replayed)
+                    ReplayAhead();
+                } else {
+                    processor_.SubmitGxCmdList(paddr, command.words[2]);
+                }
+            }
             FlushRecording();
             pacing::Mark(pacing::kRenderListOut, static_cast<u32>(frame_.draws - draws_before));
             return;
@@ -924,9 +981,11 @@ public:
                 hd_upload_bytes_ = 0;  // (and the HD pack's uploads start again: TextureImage)
                 hd_.Tick();
             }
+            TakeMipmaps();
             if (AbFrames() != 0 && fragment_state_ != nullptr && AbOffFor("shaders") != fragment::ShadersAsBefore()) {
                 fragment::SetShadersAsBefore(AbOffFor("shaders"));
                 fragment_state_->Invalidate();
+                ++ready_frag_serial_;  // (render2: FragmentKeyHash's key is another)
             }
             if (AbFrames() != 0) {  // (opt101's cuts; "opt101": all of them at once)
                 const bool all = AbOffFor("opt101");
@@ -1024,8 +1083,10 @@ public:
         if (texture_cache_) {
             if (!ranged) {
                 texture_cache_->OnGpuWrite(0, 0xFFFFFFFFu);  // a fill, transfer or copy may have written any texture's memory
+                VcDrop(0, 0xFFFFFFFFull);
             } else {
                 for (const auto& [begin, end] : ranges.writes) texture_cache_->OnGpuWrite(begin, end - begin);
+                for (const auto& [begin, end] : ranges.writes) VcDrop(begin, u64{end} - begin);
             }
         }
     }
@@ -1072,7 +1133,14 @@ public:
             const u32 index = (addr - pica::kGpuMmioBase) / 4;
             if (index >= pica::kExternalRegs) {
                 if (index - pica::kExternalRegs < pica::kNumRegs) {
-                    processor_.WriteHardwareRegister(index - pica::kExternalRegs, value);
+                    if (front_on_.load(std::memory_order_acquire) && !AheadSyncTest()) {
+                        ReplayAhead();  // (render2: decoded already, on the decoding thread)
+                    } else if (AheadSyncTest() && EnsureFront()) {
+                        front_->PushRegister(index - pica::kExternalRegs, value);
+                        ReplayAhead();
+                    } else {
+                        processor_.WriteHardwareRegister(index - pica::kExternalRegs, value);
+                    }
                 }
                 return;
             }
@@ -1097,6 +1165,7 @@ public:
                          addr, value);
             }
             texture_cache_->OnGpuWrite(0, 0xFFFFFFFFu);
+            VcDrop(0, 0xFFFFFFFFull);
         }
     }
 
@@ -1105,7 +1174,8 @@ public:
         if (window == pica::kGpuMmioBase || window == pica::kGpuMmioBase + 0x1000) {
             const u32 index = (addr - pica::kGpuMmioBase) / 4;
             if (index >= pica::kExternalRegs) {
-                return index - pica::kExternalRegs < pica::kNumRegs ? processor_.state().regs[index - pica::kExternalRegs] : 0;
+                const auto& regs = front_on_.load(std::memory_order_acquire) ? mirror_.regs : processor_.state().regs;
+                return index - pica::kExternalRegs < pica::kNumRegs ? regs[index - pica::kExternalRegs] : 0;
             }
         }
         return gx_.ReadReg(addr);
@@ -1120,6 +1190,8 @@ public:
             return;
         }
         FlushHeldCpuDraw();
+        ++frame_.cpu_flushes;
+        frame_.cpu_flush_bytes += size;
         const CauseScope cause(*this, WritebackCause::Cpu);
         const StaleWhy why(*this, "the CPU's flush");
         if (const std::optional<u32> paddr = host_.VirtualToPhysical(vaddr)) {
@@ -1128,6 +1200,7 @@ public:
             MaterializeOverlapping(*paddr, end, /*keep_cpu_writes=*/true);
             WriteBackOverlapping(*paddr, size, /*stale=*/true);
             texture_cache_->OnFlush(*paddr, size);
+            VcDrop(*paddr, size);
             if (HasScreens()) {
                 ForgetScaledScreens(GxWrites{{{*paddr, end}}, false});
             }
@@ -1140,6 +1213,7 @@ public:
             WriteBackAll();
             MarkAllStale();
             texture_cache_->OnFlush(0, 0xFFFFFFFFu);
+            VcDrop(0, 0xFFFFFFFFull);
             if (HasScreens()) {
                 ForgetScaledScreens(GxWrites{{}, true});
             }
@@ -1290,6 +1364,7 @@ public:
         regs.flags = w[5];
         const bool touch = regs.OutputWidth() == 240 && regs.OutputHeight() == 320;
         if (!touch) ++top_transfers_;  // (MH4N_TOUCH_DUTY's frames)
+        NoteTurnShape(touch);
         transfer_alternations_ = touch != last_transfer_touch_ ? std::min<u32>(transfer_alternations_ + 1, 1000) : 0;
         last_transfer_touch_ = touch;
         const u32 left_source = touch_phase_ ? touch_source_ : 0;  // (the turn that ends here left its draws out there)
@@ -1449,6 +1524,12 @@ public:
     void LoadInitState(const InitState& init) override {
         FlushHeldCpuDraw();
         processor_.LoadInitState(init);
+        inline_state_.store(true, std::memory_order_release);
+        if (PicaFront* front = front_.get()) {  // (render2: the decoding thread's processor too, and the mirror)
+            front->IdleProcessor().LoadInitState(init);
+            mirror_ = front->IdleProcessor().state();
+            front->StateReplaced();
+        }
         // The GPU register block (the external registers) belongs to the GX engine; the three trigger words are written
         // with their trigger bits cleared so that loading a state starts no fill or transfer.
         const auto gpu_regs = init.Block(InitBlock::GpuRegs);
@@ -1472,7 +1553,45 @@ public:
         }
     }
 
-    std::optional<std::vector<RegisterWrite>> TakeRegisterWrites() override { return processor_.TakeRegisterWrites(); }
+    std::optional<std::vector<RegisterWrite>> TakeRegisterWrites() override {
+        if (front_on_.load(std::memory_order_acquire)) return front_->IdleProcessor().TakeRegisterWrites();
+        return processor_.TakeRegisterWrites();
+    }
+
+    // ---- (render2) AheadGpu: the command lists decoded ahead (pica_front.h) ----
+    u64 Ahead(const GxCommand& command) override {
+        const u32 id = command.words[0] & 0xFF;
+        if (id == 1) {  // SubmitCmdList
+            if (!EnsureFront()) {
+                return 0;
+            }
+            const u32 vaddr = command.words[1];
+            const u32 paddr = vaddr == 0 ? 0 : host_.VirtualToPhysical(vaddr).value_or(vaddr);
+            front_->PushList(paddr, command.words[2]);
+            return 0;
+        }
+        // A command that writes guest memory (RequestDma, MemoryFill, DisplayTransfer, TextureCopy): the lists after it,
+        // decoded ahead, wait for it to have run on this thread where they read what it writes (a list it copied, a
+        // CPU-path draw's vertices). Its ranges: GxCommandRanges's (all memory when an address is not physical).
+        if ((id != 0 && id != 2 && id != 3 && id != 4) || !EnsureFront()) {
+            return 0;
+        }
+        GxRanges ranges;
+        const bool known = GxCommandRanges(command, &ranges);
+        return front_->PushWrite(std::move(ranges.writes), !known);
+    }
+    void AheadDone(u64 token) override {
+        if (front_ != nullptr) {
+            front_->WriteDone(token);
+        }
+    }
+    void AheadReg(u32 addr, u32 value) override {
+        const u32 window = addr & 0xFFFFF000;
+        if (window != pica::kGpuMmioBase && window != pica::kGpuMmioBase + 0x1000) return;
+        const u32 index = (addr - pica::kGpuMmioBase) / 4;
+        if (index < pica::kExternalRegs || index - pica::kExternalRegs >= pica::kNumRegs || !EnsureFront()) return;
+        front_->PushRegister(index - pica::kExternalRegs, value);
+    }
 
     void WriteBackColorBuffers() override {
         FlushHeldCpuDraw();
@@ -1511,6 +1630,15 @@ public:
         std::vector<Counter> out;
         auto add = [&](const std::string& name, u64 value) { out.push_back(Counter{name, value}); };
         add("native_draws", frame_.draws);
+        if (shape_turns_told_ != 0 || shape_wrong_ != 0) {  // (render2: since the start, TouchTurnByShape)
+            add("touch_shape_turns", shape_turns_told_);
+            add("touch_shape_wrong", shape_wrong_);
+        }
+        if (order_wrong_ != 0) add("touch_order_wrong", order_wrong_);  // (fix1208: since the start)
+        if (!ready_check_keys_.empty()) {  // (MH4N_READY_KEYS_CHECK: since the start)
+            add("ready_key_checks", ready_key_checks_);
+            add("ready_key_mismatches", ready_key_mismatches_);
+        }
         add("native_draws_dropped", frame_.dropped);
         add("cpu_path_draws", frame_.cpu_path_draws);
         add("cpu_path_unhandled", frame_.cpu_path_unhandled);
@@ -1591,6 +1719,20 @@ public:
         add("pull_draws", frame_.pull_draws);
         add("pull_vertices", frame_.pull_vertices);
         add("touch_skipped", frame_.touch_skipped);
+        add("cpu_flushes", frame_.cpu_flushes);
+        add("cpu_flush_kb", frame_.cpu_flush_bytes >> 10);
+        add("vcache_hits", frame_.vcache_hits);
+        add("vcache_hit_kb", frame_.vcache_hit_bytes >> 10);
+        add("vcache_misses", frame_.vcache_misses);
+        add("vcache_copy_kb", frame_.vcache_copy_bytes >> 10);
+        add("vcache_drops", frame_.vcache_drops);
+        add("vcache_resets", frame_.vcache_resets);
+        add("vcache_whole", frame_.vcache_whole);
+        add("vcache_whole_kb", frame_.vcache_whole_bytes >> 10);
+        add("vcache_changed", frame_.vcache_changed);
+        add("vcache_entries", vcache_.size());
+        add("plcache_hits", frame_.plcache_hits);
+        add("plcache_misses", frame_.plcache_misses);
         add("target_pictures", frame_.target_pictures);
         add("target_write_handovers", frame_.target_write_handovers);
         add("target_vblank_handovers", frame_.target_vblank_handovers);
@@ -1663,6 +1805,12 @@ public:
             const cpuvertex::NativeCheckCounts checked = cpuvertex::GetNativeCheckCounts();
             add("pica_native_checked", checked.runs);
             add("pica_native_differences", checked.differences);
+        }
+        if (front_on_ && front_ != nullptr) {  // (render2: the decoding thread's waits for a GX write since the last line)
+            const u64 waits = front_->write_waits(), ns = front_->write_wait_ns();
+            add("pica_write_waits", waits - front_waits_last_);
+            add("pica_write_wait_us", (ns - front_wait_ns_last_) / 1000);
+            front_waits_last_ = waits, front_wait_ns_last_ = ns;
         }
         add("cpu_held", frame_.cpu_held);
         add("cpu_joined", frame_.cpu_joined);
@@ -1750,6 +1898,12 @@ private:
         u64 tile_draws = 0;          // ... drawn in one pass instead of copied (DrawTiles, gpu4)
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
+        u64 cpu_flushes = 0, cpu_flush_bytes = 0;  // the CPU's flushes (FlushRegion) and their bytes
+        // the vertex cache (VcLookup): buffers bound where an earlier copy is, and their bytes; buffers copied into it, and
+        // their bytes; copies let go because their memory was written; the times it was emptied
+        u64 vcache_hits = 0, vcache_hit_bytes = 0, vcache_misses = 0, vcache_copy_bytes = 0, vcache_drops = 0, vcache_resets = 0;
+        u64 vcache_whole = 0, vcache_whole_bytes = 0, vcache_changed = 0;  // (VcWhole: the uses checked whole, their bytes, the copies found old)
+        u64 plcache_hits = 0, plcache_misses = 0;  // ... the pull draws' lists and tables (PlLookup)
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
         // screen targets (gpu3): pictures that were the target's own image; hand-overs at a write, at a VBlank and at a
         // ping-pong; the pixels they copied and owed; owed pixels taken back (the expected clear did not come) and owed
@@ -1923,9 +2077,21 @@ private:
         composer_ = std::move(*composer);
         rhi::Result<std::unique_ptr<fragment::FragmentUniformRing>> uniforms = fragment::FragmentUniformRing::Create(*backend_, kFragmentUniformRingBytes);
         rhi::Result<std::unique_ptr<fragment::TableRings>> tables = fragment::TableRings::Create(*backend_);
+        {
+            // (MH4N_VERTEX_CACHE_MB=<n>, 0 off: the vertex cache's room after the ring, VcLookup; within the largest
+            // storage buffer the device binds, as the pull draws read both through one binding)
+            const char* v = std::getenv("MH4N_VERTEX_CACHE_MB");
+            const u64 mb = v != nullptr ? std::strtoull(v, nullptr, 10) : kVertexCacheMb;
+            const u64 range = backend_->Caps().max_storage_buffer_range;
+            vcache_bytes_ = std::min<u64>(mb, 256) << 20;
+            if (range != 0 && kVertexRingBytes + vcache_bytes_ > range) {
+                vcache_bytes_ = range > kVertexRingBytes ? (range - kVertexRingBytes) & ~u64{0xFFFFF} : 0;
+            }
+            vcache_base_ = kVertexRingBytes;
+        }
         rhi::Result<std::unique_ptr<rhi::Ring>> vertex_ring =
             backend_->CreateRing(kVertexRingBytes, rhi::BufferUsage::Vertex | rhi::BufferUsage::Index | rhi::BufferUsage::Storage,
-                                 "native vertices");
+                                 "native vertices", vcache_bytes_);
         rhi::Result<std::unique_ptr<rhi::Ring>> vs_ring =
             backend_->CreateRing(kVsUniformRingBytes, rhi::BufferUsage::Uniform | rhi::BufferUsage::Storage,
                                  "native vertex-stage uniforms");
@@ -1940,8 +2106,15 @@ private:
         tables_ = std::move(*tables);
         vertex_ring_ = std::move(*vertex_ring);
         vs_ring_ = std::move(*vs_ring);
+        if (vcache_bytes_ != 0) {
+            MH4N_LOG(Info, kLog, "the vertex cache: {} MB after the {} MB vertex ring", vcache_bytes_ >> 20, kVertexRingBytes >> 20);
+        }
         staging_ring_ = std::move(*staging);
         fragment_state_ = std::make_unique<fragment::FragmentState>(profile_, *registry_);
+        // (the mipmaps' setting as the first draws take it: their keys and their images, TakeMipmaps)
+        mipmaps_ = Mipmaps();
+        fragment::SetTextureLevels(mipmaps_);
+        MH4N_LOG(Info, kLog, "mipmaps {}", mipmaps_ ? "on: the textures' own levels" : "off: level 0 alone");
         // MH4N_SHADERS_BEFORE=1 (a measurement aid): the fragment stages as before gpu5 for the whole run (what
         // MH4N_AB_FEATURE=shaders's off phase draws), for one run's watts against another's
         if (const char* v = std::getenv("MH4N_SHADERS_BEFORE"); v != nullptr && *v == '1') {
@@ -2133,12 +2306,96 @@ private:
 
     // ---- targets ----
     Target* FindTarget(bool depth, u32 paddr, u32 format, u32 width, u32 height) {
-        for (auto& t : targets_) {
-            if (t->depth == depth && t->paddr == paddr && t->format == format && t->width == width && t->height == height) {
-                return t.get();
+        Target* found = nullptr;  // (the first in targets_' order, as the loop over all of them found it)
+        u32 found_index = ~0u;
+        ForTargetsAt(paddr, [&](Target& t, u32 index) {
+            if (t.depth == depth && t.format == format && t.width == width && t.height == height && index < found_index) {
+                found = &t;
+                found_index = index;
             }
+        });
+        return found;
+    }
+
+    // ---- (render2) the targets by guest address ----
+    // Every draw looked at every target several times (its colour and depth targets found, the targets under them, the
+    // shadow maps, each texture's target and the targets over its memory). Targets are only ever added (GetTarget) and a
+    // target's address and size never change, so they are kept sorted by address here, made again when one is added.
+    struct TargetSpan {
+        u32 begin = 0;
+        u64 end = 0;    // (begin + bytes, which may pass 4 GB in u64)
+        u32 index = 0;  // in targets_
+    };
+    std::vector<TargetSpan> target_spans_;
+    std::vector<u64> target_span_end_max_;  // the largest end of the spans up to each one
+    bool target_span_wraps_ = false;        // a target's end passes 4 GB (Overlaps' u32 sum wraps: never seen)
+    size_t target_spans_of_ = 0;            // targets_.size() when made
+    std::vector<u32> target_hits_;          // (ForTargetsOverlapping's list, kept from call to call)
+    void EnsureTargetSpans() {
+        if (target_spans_of_ == targets_.size()) return;
+        target_spans_.clear();
+        for (u32 i = 0; i < targets_.size(); ++i) {
+            target_spans_.push_back(TargetSpan{targets_[i]->paddr, u64{targets_[i]->paddr} + targets_[i]->bytes, i});
         }
-        return nullptr;
+        std::sort(target_spans_.begin(), target_spans_.end(),
+                  [](const TargetSpan& a, const TargetSpan& b) { return a.begin != b.begin ? a.begin < b.begin : a.index < b.index; });
+        target_span_end_max_.resize(target_spans_.size());
+        u64 m = 0;
+        target_span_wraps_ = false;
+        for (size_t i = 0; i < target_spans_.size(); ++i) {
+            m = std::max(m, target_spans_[i].end);
+            target_span_end_max_[i] = m;
+            target_span_wraps_ = target_span_wraps_ || target_spans_[i].end > 0xFFFFFFFFull;
+        }
+        target_spans_of_ = targets_.size();
+    }
+    static bool TargetIndexOn() {  // (render2) MH4N_TARGET_INDEX=0: every target looked at, as before
+        static const bool on = Render2On("MH4N_TARGET_INDEX");
+        return on;
+    }
+    // `f(target, index)` for each target at exactly `paddr` (in no particular order).
+    template <typename F>
+    void ForTargetsAt(u32 paddr, F&& f) {
+        if (!TargetIndexOn()) {
+            for (u32 i = 0; i < targets_.size(); ++i) {
+                if (targets_[i]->paddr == paddr) f(*targets_[i], i);
+            }
+            return;
+        }
+        EnsureTargetSpans();
+        auto it = std::lower_bound(target_spans_.begin(), target_spans_.end(), paddr,
+                                   [](const TargetSpan& s, u32 v) { return s.begin < v; });
+        for (; it != target_spans_.end() && it->begin == paddr; ++it) {
+            f(*targets_[it->index], it->index);
+        }
+    }
+    // `f(target)` for each target with Overlaps(begin, end) true (u32 arithmetic, as Target::Overlaps), in targets_' order
+    // (what each does may depend on the ones before it: a write-back over another's memory).
+    template <typename F>
+    void ForTargetsOverlapping(u32 begin, u32 end, F&& f) {
+        if (!TargetIndexOn()) {
+            for (size_t i = 0; i < targets_.size(); ++i) {
+                if (targets_[i]->Overlaps(begin, end)) f(*targets_[i]);
+            }
+            return;
+        }
+        EnsureTargetSpans();
+        std::vector<u32> hits;
+        hits.swap(target_hits_);  // (a nested call gets its own)
+        hits.clear();
+        // Overlaps: paddr < end && begin < paddr + bytes (the sum in u32, as Target::Overlaps has it)
+        const auto upto = std::lower_bound(target_spans_.begin(), target_spans_.end(), end,
+                                           [](const TargetSpan& s, u32 v) { return s.begin < v; });
+        for (size_t j = static_cast<size_t>(upto - target_spans_.begin()); j-- > 0;) {
+            // (no span before this one ends past `begin`: none of them overlaps, unless a span's u32 end wraps, which
+            // Overlaps then judges its own way: every candidate is looked at)
+            if (target_span_end_max_[j] <= begin && !target_span_wraps_) break;
+            const TargetSpan& span = target_spans_[j];
+            if (targets_[span.index]->Overlaps(begin, end)) hits.push_back(span.index);
+        }
+        std::sort(hits.begin(), hits.end());
+        for (const u32 i : hits) f(*targets_[i]);
+        hits.swap(target_hits_);
     }
 
     // `shadow`: the target must be a shadow source (N2-12). A shadow source also serves the ordinary draws into it (the game clears
@@ -2487,6 +2744,7 @@ private:
         }
         frame_.writeback_us += NowUs() - start;
         texture_cache_->OnGpuWrite(t.paddr + offset, bytes);  // a texture drawn into is out of date in the cache
+        VcDrop(t.paddr + offset, bytes);
         const u64 took_us = static_cast<u64>(
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - slow_start).count());
         if (took_us >= 2000 && slow_writebacks_told_ < 40) {  // (which write-backs stall: the first 40)
@@ -2546,16 +2804,14 @@ private:
     }
 
     void WriteBackOverlapping(u32 paddr, u32 size, bool stale) {
-        for (auto& t : targets_) {
-            if (t->Overlaps(paddr, paddr + size)) {
-                if (DirtyOverlaps(*t, paddr, paddr + size)) {
-                    WriteBack(*t);
-                }
-                if (stale) {
-                    MarkStale(*t, paddr, paddr + size);
-                }
+        ForTargetsOverlapping(paddr, paddr + size, [&](Target& t) {
+            if (DirtyOverlaps(t, paddr, paddr + size)) {
+                WriteBack(t);
             }
-        }
+            if (stale) {
+                MarkStale(t, paddr, paddr + size);
+            }
+        });
     }
 
     void MarkAllStale() {
@@ -2581,13 +2837,15 @@ private:
         const u32 end = last >= t->height ? t->paddr + t->bytes : t->paddr + (last + 7) / 8 * tile_row;
         const CauseScope cause(*this, WritebackCause::Overlap);
         const StaleWhy why(*this, "another target drawn over it");
-        for (auto& other : targets_) {
-            if (other.get() != t && first < last && other->Overlaps(begin, end)) {
-                if (DirtyOverlaps(*other, begin, end)) {
-                    WriteBack(*other);  // what it drew lies under this use
+        if (first < last) {
+            ForTargetsOverlapping(begin, end, [&](Target& other) {
+                if (&other != t) {
+                    if (DirtyOverlaps(other, begin, end)) {
+                        WriteBack(other);  // what it drew lies under this use
+                    }
+                    MarkStale(other, begin, end);
                 }
-                MarkStale(*other, begin, end);
-            }
+            });
         }
         Refresh(*t, first, last);
         return t;
@@ -2596,10 +2854,18 @@ private:
     // The guest rows a draw rectangle (image pixels at `scale`) covers in a target of `height` rows, in whole rows of
     // tiles (MarkDirty's rows).
     static std::pair<u32, u32> RowsOf(u32 height, const rhi::Rect& scissor, u32 scale) {
-        Target probe;
-        probe.height = height;
-        MarkDirty(probe, scissor, scale);
-        return {probe.dirty_first, probe.dirty_last};
+        // (render2: MarkDirty's rows worked out without a Target made and destroyed for it, 2 % of the Moto's renderer)
+        if (scissor.width == 0 || scissor.height == 0 || scale == 0) {
+            return {0, 0};
+        }
+        const u32 top = static_cast<u32>(std::max(scissor.y, 0)) / scale;
+        const u32 bottom = (static_cast<u32>(std::max(scissor.y, 0)) + scissor.height + scale - 1) / scale;
+        const u32 first = height > bottom ? (height - bottom) / 8 * 8 : 0;
+        const u32 last = std::min(height, (height > top ? height - top + 7 : 0) / 8 * 8);
+        if (first >= last) {
+            return {0, 0};
+        }
+        return {first, last};
     }
 
     // Another target's newer tiles (its dirty rows) that lie in `dst`'s memory, copied image to image: the same tile
@@ -3908,6 +4174,7 @@ private:
         }
         if (texture_cache_) {
             texture_cache_->OnGpuWrite(out, out_end - out);
+            VcDrop(out, u64{out_end} - out);
         }
         ++frame_.async_transfers;
         return true;
@@ -4082,6 +4349,7 @@ private:
         }
         if (texture_cache_) {
             texture_cache_->OnGpuWrite(s.address, s.bytes);
+            VcDrop(s.address, s.bytes);
         }
         frame_.materialize_us += NowUs() - start;
     }
@@ -4775,12 +5043,30 @@ private:
             if (it->second.hd >= 0) hd_.Gone(it->second.bytes);
             backend_->Retire(it->second.image, last_submit_);
             texture_images_.erase(it);
+            ++tex_image_gen_;  // (render2: FindTexImage's recent ones let go)
             ++textures_released_;
         }
     }
 
     u64 TextureFrame() const {
         return texture_cache_ != nullptr ? texture_cache_->frame() : 0;
+    }
+
+    // At each screen picture: the mipmaps' setting (SetMipmaps, MH4N_MIPMAPS) as the next draws take it. A change makes every
+    // fragment key again (lod_free follows it: fragment::SetTextureLevels) and each texture's image again, with or without its
+    // levels, as it is next drawn (TextureImage).
+    void TakeMipmaps() {
+        const bool on = Mipmaps();
+        if (on == mipmaps_) {
+            return;
+        }
+        mipmaps_ = on;
+        fragment::SetTextureLevels(on);
+        if (fragment_state_ != nullptr) {
+            fragment_state_->Invalidate();
+            ++ready_frag_serial_;  // (render2: FragmentKeyHash's key is another)
+        }
+        MH4N_LOG(Info, kLog, "mipmaps {}", on ? "on: the textures' own levels" : "off: level 0 alone");
     }
 
     // At each screen picture (two a game frame, one per screen): every 600 pictures the cache's entries no draw used in the
@@ -4790,6 +5076,14 @@ private:
     // (TrimForMemory); the memory line (MemoryLine) every minute.
     void MemoryHousekeeping() {
         const u64 frame = TextureFrame();
+        for (auto old = tex_old_.begin(); old != tex_old_.end();) {  // (mipmaps: images made again with other levels)
+            if (old->second != recording_serial_) {
+                backend_->Retire(std::move(old->first), last_submit_);
+                old = tex_old_.erase(old);
+            } else {
+                ++old;
+            }
+        }
         if (frame % 600 == 0) {
             texture_cache_->Sweep(36000, 600);
         }
@@ -4865,6 +5159,7 @@ private:
             hd_.Gone(it->second.bytes);
             backend_->Retire(it->second.image, last_submit_);
             texture_images_.erase(it);
+            ++tex_image_gen_;  // (render2: FindTexImage's recent ones let go)
             ++textures_released_;
             ++gone;
         }
@@ -4960,11 +5255,13 @@ private:
         }();
         return on;
     }
-    bool UploadFace(rhi::Image& image, u32 layer, u32 width, u32 height, const std::vector<u8>& rgba, bool ahead = false) {
+    // `mip`: the image's level it goes into (mipmaps: SetMipmaps), 0 for every other image.
+    bool UploadFace(rhi::Image& image, u32 layer, u32 width, u32 height, const std::vector<u8>& rgba, bool ahead = false,
+                    u32 mip = 0) {
         EnsureRecording();
         if (ahead && UploadAheadOn() && !AbOffFor("uploads")) {
             rec_->BeginPrelude();
-            const rhi::Result<void> r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, 0, layer, width, height, rgba);
+            const rhi::Result<void> r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, mip, layer, width, height, rgba);
             rec_->EndPrelude();
             if (r.ok()) {
                 ++frame_.texture_uploads;
@@ -4975,11 +5272,11 @@ private:
         }
         TraceEventF("upload {}x{}", width, height);
         composer_->EndPass(*rec_);
-        rhi::Result<void> r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, 0, layer, width, height, rgba);
+        rhi::Result<void> r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, mip, layer, width, height, rgba);
         if (!r.ok()) {
             FlushRecording();
             EnsureRecording();
-            r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, 0, layer, width, height, rgba);
+            r = fragment::sampling::UploadRgba8(*rec_, *staging_ring_, image, mip, layer, width, height, rgba);
         }
         if (!r.ok()) {
             MH4N_LOG(Error, kLog, "texture upload {}x{}: {}", width, height, r.error());
@@ -5045,8 +5342,10 @@ private:
     }
 
     // The image of a texture (one 2D face or the six of a cube), decoded by the cache and uploaded when new or changed.
-    // Null when the memory cannot be read or decoded.
-    rhi::Image* TextureImage(const std::vector<const texture::TextureRef*>& faces) {
+    // Null when the memory cannot be read or decoded. `levels` (mipmaps, SetMipmaps: MipLevelsOf the unit's max_level, else 1):
+    // the levels the draw reads, each a texture of the cache at its own address (MipLevelKey) uploaded into its level of the
+    // image; a level memory cannot give, and those after it, are left out of a new image, and an HD pack's texture has one.
+    rhi::Image* TextureImage(const std::vector<const texture::TextureRef*>& faces, u32 levels = 1) {
         TexImageKey key;
         key.cube = faces.size() == 6;
         const texture::TextureRef& first = *faces[0];
@@ -5057,8 +5356,9 @@ private:
             }
             key.faces[i] = texture::CacheKey{f.paddr, f.format, f.width, f.height};
             // A render target that holds this memory is written back first (until the surface cache, N2-15, samples it directly),
-            // and a deferred framebuffer write there made.
-            const u32 bytes = static_cast<u32>(texture::EncodedBytes(f.format, f.width, f.height));
+            // and a deferred framebuffer write there made. (Mipmaps: the memory of every level the draw reads.)
+            const u32 bytes = static_cast<u32>(levels > 1 ? std::min<u64>(MipChainBytes(f.format, f.width, f.height, levels), 0xFFFFFFFFull)
+                                                          : texture::EncodedBytes(f.format, f.width, f.height));
             MaterializeOverlapping(f.paddr, static_cast<u32>(std::min<u64>(u64{f.paddr} + bytes, 0xFFFFFFFFull)));
             const CauseScope cause(*this, WritebackCause::Texture);
             if (trace_.active) {
@@ -5072,13 +5372,19 @@ private:
             }
             WriteBackOverlapping(f.paddr, bytes, /*stale=*/false);
         }
+        // (mipmaps) the keys of the levels after level 0: face i's level n at i * (levels - 1) + n - 1
+        std::vector<texture::CacheKey>& level_keys = level_keys_;  // (kept from draw to draw: no allocation)
+        level_keys.clear();
+        for (size_t i = 0; i < faces.size() && levels > 1; ++i) {
+            for (u32 n = 1; n < levels; ++n) level_keys.push_back(MipLevelKey(key.faces[i], n));
+        }
         if (texture_budget_us_ > 0) {
-            // past the budget a texture never decoded before is decoded on AsyncDecoder's threads
+            // past the budget a texture never decoded before is decoded on AsyncDecoder's threads (mipmaps: its levels too)
             if (decoder_ == nullptr) {
                 decoder_ = std::make_unique<texture::AsyncDecoder>();
             }
-            for (size_t i = 0; i < faces.size(); ++i) {
-                const texture::CacheKey& k = key.faces[i];
+            for (size_t j = 0; j < faces.size() + level_keys.size(); ++j) {
+                const texture::CacheKey& k = j < faces.size() ? key.faces[j] : level_keys[j - faces.size()];
                 if (texture_cache_->Has(k)) {
                     continue;
                 }
@@ -5100,15 +5406,26 @@ private:
             }
         }
         std::array<const texture::CachedTexture*, 6> decoded{};
-        const auto decode_start = std::chrono::steady_clock::now();
+        // (render2: the cache's own time reading memory, CacheStats::work_ns; a hit reads no clock)
+        const u64 work_before = texture_cache_->stats().work_ns;
         for (size_t i = 0; i < faces.size(); ++i) {
             decoded[i] = texture_cache_->Get(key.faces[i]);
             if (decoded[i] == nullptr) {
                 return nullptr;
             }
         }
-        const u64 decode_us = static_cast<u64>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - decode_start).count());
+        // (mipmaps) the levels: one that cannot be had (its memory unmapped) ends the image's levels before it
+        for (u32 n = 1; n < levels; ++n) {
+            bool had = true;
+            for (size_t i = 0; i < faces.size() && had; ++i) {
+                had = texture_cache_->Get(level_keys[i * (levels - 1) + n - 1]) != nullptr;
+            }
+            if (!had) {
+                levels = n;
+                break;
+            }
+        }
+        const u64 decode_us = (texture_cache_->stats().work_ns - work_before) / 1000;
         texture_spent_us_ += decode_us;
         frame_.decode_us += decode_us;
         if (decode_us >= 2000 && slow_decodes_told_ < 40) {  // (which textures take long: the first 40)
@@ -5218,13 +5535,34 @@ private:
         }
         const int hd_file = hd != nullptr ? static_cast<int>(hd->file) : -1;
         const u32 image_w = hd != nullptr ? hd->width : first.width, image_h = hd != nullptr ? hd->height : first.height;
-        auto it = texture_images_.find(key);
-        if (it != texture_images_.end() && it->second.hd != hd_file &&
-            (it->second.width != image_w || it->second.height != image_h || it->second.hd >= 0 || hd_file >= 0)) {
+        if (hd != nullptr) {
+            levels = 1;  // (an HD pack's texture: its file's image alone)
+        }
+        auto it = FindTexImage(key);
+        // (mipmaps) an image of the game's own texture with fewer levels than the draw reads is made again with them, and
+        // with mipmaps off one that has levels is made again without them (level 0 alone, the picture as before); one with
+        // more than the draw reads keeps them (the sampler's max_level stops the lookup there)
+        const bool other_levels = it != texture_images_.end() && it->second.hd < 0 && hd_file < 0 &&
+                                  (levels > it->second.levels || (!mipmaps_ && it->second.levels > 1));
+        if (it != texture_images_.end() && ((it->second.hd != hd_file &&
+             (it->second.width != image_w || it->second.height != image_h || it->second.hd >= 0 || hd_file >= 0)) || other_levels)) {
             texture_bytes_ -= it->second.bytes;
             if (it->second.hd >= 0) hd_.Gone(it->second.bytes);
-            backend_->Retire(it->second.image, last_submit_);
+            if (other_levels && levels_remade_told_ < 10) {  // (the first few: a texture drawn with more levels than before)
+                ++levels_remade_told_;
+                MH4N_LOG(Info, kLog, "texture {:08x} {}x{}: its image made again with {} levels (it had {}){}", first.paddr,
+                         first.width, first.height, levels, it->second.levels,
+                         it->second.stamp == recording_serial_ ? ", the old one kept until this recording is submitted" : "");
+            }
+            if (other_levels && it->second.stamp == recording_serial_) {
+                // (mipmaps: a draw of this recording binds the image it replaces: let go once no open recording does, as
+                // PS1 style's copies, MemoryHousekeeping)
+                tex_old_.emplace_back(std::move(it->second.image), it->second.stamp);
+            } else {
+                backend_->Retire(it->second.image, last_submit_);
+            }
             texture_images_.erase(it);
+            ++tex_image_gen_;  // (render2: FindTexImage's recent ones let go)
             it = texture_images_.end();
         }
         if (it == texture_images_.end() && texture_memory_short_) {
@@ -5235,6 +5573,7 @@ private:
             desc.format = hd != nullptr && hd->format == HdFormat::Bc7 ? rhi::Format::Bc7Unorm : rhi::Format::Rgba8Unorm;
             desc.width = image_w;
             desc.height = image_h;
+            desc.mip_levels = levels;
             desc.cube = key.cube;
             desc.layers = key.cube ? 6 : 1;
             desc.name = key.cube ? "pica cube texture" : "pica texture";
@@ -5263,7 +5602,9 @@ private:
             entry.image = *image;
             entry.hd = hd_file;
             entry.width = image_w, entry.height = image_h;
-            entry.bytes = hd != nullptr ? hd->bytes() : static_cast<u64>(image_w) * image_h * 4 * faces.size();
+            entry.levels = levels;
+            entry.level_generation.assign(faces.size() * (levels - 1), 0);
+            entry.bytes = hd != nullptr ? hd->bytes() : MipImageBytes(image_w, image_h, levels) * faces.size();
             texture_bytes_ += entry.bytes;
             if (hd_file >= 0) {
                 hd_.Made(entry.bytes);
@@ -5330,6 +5671,40 @@ private:
         for (size_t i = 0; i < faces.size() && uploaded_any; ++i) {
             texture_cache_->ReleasePixels(key.faces[i]);  // (the image holds them now)
         }
+        // (mipmaps) each level after level 0 the image has, uploaded when its contents are new to it, and its decoded copy let
+        // go then; a level memory no longer gives keeps what the image holds
+        if (entry.hd < 0 && entry.levels > 1) {
+            const u64 levels_before = texture_cache_->stats().work_ns;
+            for (size_t i = 0; i < faces.size(); ++i) {
+                for (u32 n = 1; n < entry.levels; ++n) {
+                    u32& held = entry.level_generation[i * (entry.levels - 1) + n - 1];
+                    const texture::CacheKey k = MipLevelKey(key.faces[i], n);
+                    const texture::CachedTexture* level = texture_cache_->Get(k);
+                    if (level == nullptr || level->generation == held) {
+                        continue;
+                    }
+                    if (level->rgba8.empty()) {
+                        level = texture_cache_->Pixels(k);  // (let go once an image held them: this image is new)
+                        if (level == nullptr) {
+                            continue;
+                        }
+                    }
+                    const u64 upload_start = NowUs();
+                    const bool uploaded = UploadFace(*entry.image, static_cast<u32>(i), k.width, k.height, level->rgba8,
+                                                     unread_here && entry.stamp == recording_serial_, n);
+                    frame_.upload_us += NowUs() - upload_start;
+                    if (!uploaded) {
+                        return nullptr;
+                    }
+                    held = level->generation;
+                    entry.stamp = recording_serial_;  // (as above: the upload may have submitted the recording)
+                    texture_cache_->ReleasePixels(k);
+                }
+            }
+            const u64 levels_us = (texture_cache_->stats().work_ns - levels_before) / 1000;
+            texture_spent_us_ += levels_us;
+            frame_.decode_us += levels_us;
+        }
         return entry.image.get();
     }
 
@@ -5341,14 +5716,17 @@ private:
     // made now, before the draw. Null otherwise.
     rhi::Image* TargetAsTexture(const pica::PicaState& state, const texture::TextureRef& ref, u32 unit = 0, bool plain_2d = false) {
         Target* found = nullptr;
-        for (auto& t : targets_) {
-            // (not a shadow map: its image holds what the shadow-write pass stored, not the texels of its memory)
-            if (!t->depth && !t->shadow && !t->stale && t->paddr == ref.paddr && t->width == ref.width &&
-                t->height == ref.height &&
-                static_cast<u32>(ref.format) == t->format && (found == nullptr || t->drawn > found->drawn)) {
-                found = t.get();
+        u32 found_index = ~0u;
+        ForTargetsAt(ref.paddr, [&](Target& t, u32 index) {
+            // (not a shadow map: its image holds what the shadow-write pass stored, not the texels of its memory; of two
+            // drawn as late, the first in targets_' order, as the loop over all of them took it)
+            if (!t.depth && !t.shadow && !t.stale && t.width == ref.width && t.height == ref.height &&
+                static_cast<u32>(ref.format) == t.format &&
+                (found == nullptr || t.drawn > found->drawn || (t.drawn == found->drawn && index < found_index))) {
+                found = &t;
+                found_index = index;
             }
-        }
+        });
         if (found == nullptr) {
             return nullptr;
         }
@@ -5529,7 +5907,7 @@ private:
     std::optional<rhi::Rect> CoveredBox(const SelfDraw& s, const Target& t) {
         const pica::PicaState& state = *s.draw->state;
         if (s.ff->cull != rhi::CullMode::None || (state.regs[shader::reg::kClipEnable] & 1u) != 0 ||
-            cpuvertex::CpuPathReason(*s.draw, assembler_.IsEmpty()) != cpuvertex::CpuReason::None) {
+            CpuReasonOf(*s.draw) != cpuvertex::CpuReason::None) {
             return std::nullopt;
         }
         const rhi::Rect box = s.geometry->scissor;
@@ -6225,7 +6603,10 @@ private:
             if (ScaleLogLimit() != 0 && scale_ > 1) {
                 for (const texture::TextureRef* f : faces) ScaleLogTexture(*f);
             }
-            image = TextureImage(faces);
+            // (mipmaps, SetMipmaps) the levels the unit's lod word says, as many as are whole tiles: a 2D texture's or each
+            // face's of a cube; level 0 alone with mipmaps off
+            const u32 max_level = pica::BitsOf(regs[config[unit] + 3], 16, 4);
+            image = TextureImage(faces, mipmaps_ && max_level > 0 ? MipLevelsOf(faces[0]->width, faces[0]->height, max_level) : 1);
             // MH4N_AB_FEATURE=notex (a measurement aid, not the picture): while the phase is off, the game's textures
             // are the 1x1 null texture, to tell what their reads cost the GPU (the render targets read as textures stay)
             if (image != nullptr && AbOffFor("notex")) {
@@ -6248,6 +6629,9 @@ private:
             // PS1 style's pixelated textures: the texels drawn as squares (nearest, no smoothing between them), and from level 2
             // on bigger ones, the texture at a half, a quarter or an eighth of its size (Ps1Small; its own image if that fails)
             sampler_params.mag_filter = sampler_params.min_filter = sampler_params.mip_filter = 0;
+            if (image->MipLevels() > 1) {
+                sampler_params.lod_min = sampler_params.lod_max = 0;  // (mipmaps: level 0 alone, as the PS1 had no levels)
+            }
             if (ps1_level_ >= 2) {
                 if (rhi::Image* small = Ps1Small(*faces[0], static_cast<u32>(ps1_level_ - 1))) {
                     image = small;
@@ -6272,7 +6656,7 @@ private:
             sampler_params.lod_min = std::min(sampler_params.lod_min, image->MipLevels() - 1);
             sampler_params.lod_max = std::min(sampler_params.lod_max, image->MipLevels() - 1);
         }
-        rhi::Result<std::shared_ptr<rhi::Sampler>> sampler = samplers_->Get(sampler_params);
+        rhi::Result<const rhi::Sampler*> sampler = samplers_->GetRaw(sampler_params);  // (render2: no shared pointer copied)
         if (!sampler.ok()) {
             MH4N_LOG(Error, kLog, "sampler: {}", sampler.error());
             ++frame_.texture_unavailable;
@@ -6282,13 +6666,14 @@ private:
         frame_.sampler_creates += samplers_->creates() - seen_sampler_creates_;
         seen_sampler_creates_ = samplers_->creates();
         ++frame_.texture_binds;
-        // Azahar gives a texture lod.max_level + 1 levels from guest memory; this binds level 0 only.
-        if (pica::BitsOf(regs[config[unit] + 3], 16, 4) > 0) {
+        // Azahar gives a texture lod.max_level + 1 levels from guest memory; the image bound has fewer with mipmaps off (level 0
+        // alone), and for a render target's image, an HD pack's or a level that is not whole tiles or not in memory.
+        if (const u32 max_level = pica::BitsOf(regs[config[unit] + 3], 16, 4); max_level > 0 && image->MipLevels() <= max_level) {
             levels_missing_in_draw_ = true;
         }
         binding.image = image;
         binding.view = rhi::ImageView::Sampled;
-        binding.sampler = sampler->get();
+        binding.sampler = *sampler;
         return binding;
     }
 
@@ -6432,7 +6817,10 @@ private:
         const auto& regs = state.regs;
         ++frame_.draws;
 
-        // The primitive assembler applies the draw's register side effects first, whatever happens to the draw.
+        // The primitive assembler applies the draw's register side effects first, whatever happens to the draw. (render2: a
+        // draw decoded ahead with its CPU path had its CPU path's triangles assembled by the decoding thread's assembler,
+        // pica_front.h; this one, kept configured, then only assembles an accelerated draw's stand-in, which takes it empty
+        // and leaves it so)
         assembler_.ApplyRegisterWrites(state);
         if (held_.active) {
             if (JoinHeldCpuDraw(draw, state)) {
@@ -6442,6 +6830,7 @@ private:
         }
         self_sampled_ = false;
         pingpong_ = PingPong{};
+        ready_handle_ = nullptr;
         // The recording is opened (or submitted at its draw limit) only for a draw that is not left out for the hidden
         // touch screen, below: the hidden touch screen's GX list, all of whose draws are left out, opened one that its
         // end submitted with nothing in it, a vkQueueSubmit a frame for nothing (about 0.2 ms of this thread and a job of
@@ -6466,10 +6855,10 @@ private:
         bool into_shadow_map = (pica::BitsOf(regs[fragment::freg::kFragmentOperation], 0, 2) ==
                                 static_cast<u32>(fragment::regenum::FragmentOperationMode::Shadow));
         bool into_known_shadow_map = false;  // (an ordinary draw over the whole of a shadow source: its clear)
-        for (const auto& t : targets_) {
-            into_shadow_map |= t->shadow && !t->depth && t->paddr == color_address;
-            into_known_shadow_map |= t->shadow && !t->depth && t->paddr == color_address && t->width == width && t->height == height;
-        }
+        ForTargetsAt(color_address, [&](Target& t, u32) {
+            into_shadow_map |= t.shadow && !t.depth;
+            into_known_shadow_map |= t.shadow && !t.depth && t.width == width && t.height == height;
+        });
         const u32 draw_scale = into_shadow_map ? 1 : scale_;
         const DrawGeometry geometry = MakeGeometry(state, width, height, flipped, draw_scale);
 
@@ -6477,7 +6866,7 @@ private:
         auto drop = [&](const char* why) -> rhi::Result<DrawResult> {
             ++frame_.dropped;
             if (!runner_saw) {
-                runner_.NoteDraw(draw);
+                NoteRunner(draw);
                 runner_saw = true;
             }
             return rhi::Error{why};
@@ -6490,6 +6879,14 @@ private:
             into += now - lap;
             lap = now;
         };
+        if ((!touch_phase_ || TouchOrderCheckOn()) && turn_first_size_ == 0 && color_address == touch_source_ &&
+            color_address != 0) {
+            // (render2: the turn told by its first draw's framebuffer size and viewport; fix1208: also a turn the order
+            // took for the hidden touch screen's, whose first draw may show it is the top screen's: TouchTurnByShape)
+            TouchTurnByShape(u64{size_word} ^ (u64{pica::BitsOf(regs[kRegViewportSizeX], 0, 24)} << 22) ^
+                                 (u64{pica::BitsOf(regs[kRegViewportSizeY], 0, 24)} << 40) ^ (u64{regs[kRegViewportCorner]} * 0x9E3779B1ull),
+                             regs[kRegViewportSizeX], regs[kRegViewportSizeY]);
+        }
         if (touch_phase_ && color_address == touch_source_) {  // the hidden touch screen's turn (NoteScreenTransfer)
             // Left out before its fragment state is prepared (a third or more of the draws while the touch screen is hidden):
             // what changed with it is kept for the next draw that is prepared, since the processor clears the flags after
@@ -6513,7 +6910,7 @@ private:
             touch_gs_dirty_[2] = touch_gs_dirty_[2] || state.gs.uniforms_dirty;
             touch_pending_ = true;
             if (!runner_saw) {
-                runner_.NoteDraw(draw);
+                NoteRunner(draw);
                 runner_saw = true;
             }
             ++frame_.touch_skipped;
@@ -6559,6 +6956,7 @@ private:
         const fragment::Needs needs = fragment_state_->needs();
         // (what follows from the key alone, again only when it changed: the texture units its shader reads, its stubs)
         if (prepared->key_changed || !key_memo_valid_) {
+            ++ready_frag_serial_;  // (render2: the fragment key's changes, FragmentKeyHash)
             units_read_ = UnitsRead(key);
             stub_count_ = fragment::StubbedFeatures(key, *registry_, stub_names_);
             key_memo_valid_ = true;
@@ -6579,7 +6977,7 @@ private:
         }
         if ((shadow_write || into_known_shadow_map) && !shadows) {
             if (!runner_saw) {
-                runner_.NoteDraw(draw);
+                NoteRunner(draw);
                 runner_saw = true;
             }
             if (!shadows_off_told_) {
@@ -6629,7 +7027,7 @@ private:
         }
 
         // ---- the vertices ----
-        const cpuvertex::CpuReason cpu_reason = cpuvertex::CpuPathReason(draw, assembler_.IsEmpty());
+        const cpuvertex::CpuReason cpu_reason = CpuReasonOf(draw);
         bool use_cpu = cpu_reason != cpuvertex::CpuReason::None;
         // (MH4N_SPRITE_CPU: a small draw's vertices shaded on the CPU whatever the GPU's vertex stage could do; the
         // 2D's A/B test, SpriteCpuForced above. cpu_fallback stays false: the draw is the interpreter's own.)
@@ -6710,7 +7108,18 @@ private:
         rhi::IndexType index_type = rhi::IndexType::U16;
         rhi::Topology topology = rhi::Topology::TriangleList;
 
-        if (use_cpu) {
+        if (use_cpu && ahead_cpu_ != nullptr && ahead_cpu_->ran && !cpu_fallback) {
+            // (render2) run on the decoding thread already: its outcome and triangles (pica_front.h)
+            runner_saw = true;
+            frame_.cpu_vertices += ahead_cpu_->vertices;
+            frame_.cpu_path_draws += ahead_cpu_->draws;
+            frame_.cpu_path_unhandled += ahead_cpu_->unhandled;
+            frame_.cpu_path_load_failed += ahead_cpu_->load_failed;
+            if (ahead_cpu_->status != cpuvertex::RunStatus::Ok) {
+                return drop("the CPU path did not run the draw");
+            }
+            batch_.Assign(ahead_cpu_->triangles, ahead_cpu_->count);
+        } else if (use_cpu) {
             const u64 cpu_start = NowUs();
             const cpuvertex::RunStatus status =
                 runner_.Run(host_, draw, cpu_fallback ? cpuvertex::RunMode::VertexOnly : cpuvertex::RunMode::Full);
@@ -6731,6 +7140,8 @@ private:
             if (cpu_fallback) {
                 assembler_.Reset();  // the accelerated draw it stands for leaves the assembler as it found it: empty
             }
+        }
+        if (use_cpu) {
             if (batch_.Empty()) {
                 return drop("the CPU path made no triangle");
             }
@@ -6771,7 +7182,7 @@ private:
             desc.vertex.input = InputKeyOf(layout);
             desc.fallback_only = cpu_fallback;
         } else {
-            runner_.NoteDraw(draw);
+            NoteRunner(draw);
             runner_saw = true;
             if (!pull_draw) {
                 loader_->PackIndices(loaded);  // (a list LoadInto left as read)
@@ -6786,7 +7197,29 @@ private:
             const bool upload_indices = loaded.index_type != vertex::IndexType::None && !pull_draw;
             const auto part = [](u64 size) { return (std::max<u64>(size, 16) + 15) & ~u64{15}; };
             u64 upload = upload_indices ? part(loaded.index_data.size()) : 0;
-            for (const vertex::VertexBuffer& b : loaded.buffers) {
+            std::array<u64, 16> reused_at;  // (a buffer's copy in the vertex cache, VcLookup; ~0 none)
+            reused_at.fill(~u64{0});
+            bool vcache = vcache_bytes_ != 0 && !AbOffFor("vcache");
+            if (vcache) {
+                // (room for every buffer of the draw the cache may take, before any is looked up: a reset submits the
+                // recording, and the lookups' offsets are then all of the new one)
+                u64 want = 0;
+                for (const vertex::VertexBuffer& b : loaded.buffers) {
+                    if (b.source != nullptr && b.Bytes() >= kVertexCacheMin) want += part(b.Bytes());
+                }
+                if (pull_draw && PlCacheable(loaded)) want += part(4 * (u64{pull_list_words_} + pull_table_words_));
+                if (want > vcache_bytes_) {
+                    vcache = false;  // (more than all of its room: this draw copies into the ring, as before)
+                } else if (vcache_next_ + want > vcache_bytes_) {
+                    VcReset();
+                }
+            }
+            for (size_t i = 0; i < loaded.buffers.size(); ++i) {
+                const vertex::VertexBuffer& b = loaded.buffers[i];
+                if (vcache && i < 16 && b.source != nullptr && b.Bytes() >= kVertexCacheMin) {
+                    reused_at[i] = VcLookup(b, part(b.Bytes()));
+                    continue;
+                }
                 upload += part(b.Bytes());
             }
             const u64 pull_at = upload;  // (a pull draw's block, after its buffers)
@@ -6798,7 +7231,12 @@ private:
                 return drop("the vertex buffers do not fit the ring");
             }
             u64 at = 0;
-            for (const vertex::VertexBuffer& b : loaded.buffers) {
+            for (size_t i = 0; i < loaded.buffers.size(); ++i) {
+                const vertex::VertexBuffer& b = loaded.buffers[i];
+                if (i < 16 && reused_at[i] != ~u64{0}) {
+                    vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), reused_at[i]});
+                    continue;
+                }
                 b.CopyTo(upload_alloc->data.data() + at);  // from guest memory
                 vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), upload_alloc->offset + at});
                 at += part(b.Bytes());
@@ -6819,8 +7257,15 @@ private:
                 for (u32 b = 0; b < shader::kPullHeaderWords; ++b) {
                     words[b] = b < vertex_buffers.size() ? static_cast<u32>(vertex_buffers[b].offset) : 0u;
                 }
-                WritePullList(loaded, reinterpret_cast<u8*>(words + shader::kPullHeaderWords));
-                pull_corners_ = 3 * WritePullTriangles(loaded, words + shader::kPullHeaderWords + pull_list_words_);
+                // (the list and its triangle table in the vertex cache's room when the cache takes it, PlLookup: the
+                // words the draw's block has for them are then not used)
+                pull_cached_list_word_ = pull_cached_table_word_ = 0;
+                if (vcache && PlCacheable(loaded)) {
+                    pull_corners_ = 3 * PlLookup(loaded, part(4 * (u64{pull_list_words_} + pull_table_words_)));
+                } else {
+                    WritePullList(loaded, reinterpret_cast<u8*>(words + shader::kPullHeaderWords));
+                    pull_corners_ = 3 * WritePullTriangles(loaded, words + shader::kPullHeaderWords + pull_list_words_);
+                }
                 if (pull_prefill_indices_ && pull_corners_ != 0) {
                     // Mali's driver finds an indexed draw's range by reading its indices when the draw is recorded: zeros
                     // and, first, the largest the flip pass can write give it the right one (the vertices are numbered
@@ -6860,6 +7305,10 @@ private:
                 pull_job_.list_form = pull_list_form_;
                 pull_job_.base_vertex = pull_base_vertex_;
                 pull_job_.table_word = table_word;
+                if (pull_cached_list_word_ != 0) {
+                    pull_job_.list_word = pull_cached_list_word_;  // (PlLookup: the list and the table in the cache's room)
+                    pull_job_.table_word = pull_cached_table_word_;
+                }
                 desc.first_instance = header_word;
                 vertex_buffers.clear();
                 index_buffer = vertex_ring_->GetBuffer().get();
@@ -7339,6 +7788,12 @@ private:
             DrawTextOutline(desc);
         }
         FragStatsTag(key, color, depth);
+        // (render2) the ready pipeline PrepareAccelerated found for this draw's key, when the key the composer would make
+        // is that one: an accelerated draw whose targets are the ones PrepareAccelerated was told of
+        desc.ready = !use_cpu && ready_handle_ != nullptr && (color != nullptr) == (color_address != 0) &&
+                             (depth != nullptr) == (depth_address != 0 && wants_depth)
+                         ? ready_handle_
+                         : nullptr;
         rhi::Result<DrawResult> result = composer_->Draw(*rec_, desc);
         FragStatsTag();
         if (sprite_readback) {  // (the draw is recorded: submit it, wait, and read the box's pixels back)
@@ -7663,12 +8118,30 @@ private:
                 return false;
             }
         }
-        const cpuvertex::CpuReason reason = cpuvertex::CpuPathReason(draw, assembler_.IsEmpty());
+        const cpuvertex::CpuReason reason = CpuReasonOf(draw);
         if (reason == cpuvertex::CpuReason::None) {
             return false;
         }
         if (vertex_bytes_in_recording_ > kVertexRingBytes / 4) {
             return false;  // (the held batch is uploaded without EnsureRoom)
+        }
+        if (ahead_cpu_ != nullptr && ahead_cpu_->ran) {
+            // (render2) run on the decoding thread already (pica_front.h)
+            frame_.cpu_vertices += ahead_cpu_->vertices;
+            frame_.cpu_path_draws += ahead_cpu_->draws;
+            frame_.cpu_path_unhandled += ahead_cpu_->unhandled;
+            frame_.cpu_path_load_failed += ahead_cpu_->load_failed;
+            frame_.cpu_gs += reason == cpuvertex::CpuReason::GeometryShader;
+            frame_.cpu_immediate += reason == cpuvertex::CpuReason::Immediate;
+            frame_.cpu_refused += reason == cpuvertex::CpuReason::Refused;
+            if (ahead_cpu_->status != cpuvertex::RunStatus::Ok) {
+                ++frame_.dropped;  // (as the draw would be alone)
+                return true;
+            }
+            held_.batch.Append(ahead_cpu_->triangles, ahead_cpu_->count);
+            vertex_bytes_in_recording_ += u64{ahead_cpu_->count} * cpuvertex::kHardwareVertexStride;
+            ++frame_.cpu_joined;
+            return true;
         }
         const u64 cpu_start = NowUs();
         const cpuvertex::RunStatus status = runner_.Run(host_, draw, cpuvertex::RunMode::Full);
@@ -7700,6 +8173,7 @@ private:
     // always (8 ways, a whole pixel: the 3DS's letters, a pixel apart, ran into one dark blot on the quest counter's panel)
     void DrawTextOutline(const DrawDesc& desc) {
         DrawDesc o = desc;
+        o.ready = nullptr;  // (its own key: another blend)
         o.state.blend_enabled = true;
         o.state.src_color = rhi::BlendFactor::Zero, o.state.dst_color = rhi::BlendFactor::OneMinusSrcAlpha;
         o.state.src_alpha = rhi::BlendFactor::Zero, o.state.dst_alpha = rhi::BlendFactor::One;
@@ -8133,14 +8607,36 @@ private:
             }
             return fallback;
         };
-        // The key of the draw before, found ready then, is ready still (a pipeline never leaves the provider): no lookup.
+        // (render2) The keys found ready, by their hash (the fragment key's part kept by its serial): a pipeline never
+        // leaves the provider, so a key once ready is ready for good, and the draw's handle is taken from here without
+        // the provider's lock, its table's hash of the whole key and its comparisons of 400-odd bytes. The composer is
+        // given the handle (DrawDesc::ready). MH4N_READY_KEYS=0: as before.
+        ready_handle_ = nullptr;
         PipelineReadiness readiness = PipelineReadiness::Ready;
-        if (!(last_ready_valid_ && own == last_ready_key_)) {
+        const bool memo = ReadyKeysOn();
+        const u64 sig = memo ? own.HashWith(FragmentKeyHash(key, ready_frag_serial_)) : 0;
+        const size_t slot_index = memo ? (sig ^ (sig >> 29)) & (kReadyKeys - 1) : 0;
+        ReadyKey* slot = memo ? &ready_keys_[slot_index] : nullptr;
+        if (slot != nullptr && slot->valid && slot->sig == sig && !ReadyKeyMismatch(slot_index, own)) {
+            ready_handle_ = &slot->handle;
+        } else if (slot == nullptr && last_ready_valid_ && own == last_ready_key_) {
+            // (the key of the draw before, found ready then, is ready still: no lookup)
+        } else {
             readiness = provider_->Prepare(own, fallback_key());
             last_ready_valid_ = readiness == PipelineReadiness::Ready;
             if (last_ready_valid_) last_ready_key_ = own;
             if (readiness == PipelineReadiness::Pending && big) {
                 provider_->Hurry(own);  // (its picture is held until it is built: before the small draws' keys)
+            }
+            if (slot != nullptr && readiness == PipelineReadiness::Ready) {
+                rhi::Result<PipelineHandle> handle = provider_->Lookup(own);
+                if (handle.ok() && !handle->fallback && !handle->pending && handle->pipeline != nullptr) {
+                    slot->sig = sig;
+                    slot->handle = *handle;
+                    slot->valid = true;
+                    ready_handle_ = &slot->handle;
+                    if (!ready_check_keys_.empty()) ready_check_keys_[slot_index] = own;
+                }
             }
         }
         if (!pull || readiness == PipelineReadiness::Failed || readiness == PipelineReadiness::Pending) {
@@ -8348,6 +8844,296 @@ private:
 
     // A pull draw's bytes in the vertex ring: the header, its index list (words), its triangle table (room for every
     // triangle), the quaternions (4 words a vertex), the indices (room for every triangle's corners).
+    // ---- the vertex cache (perf3) ----
+    // A draw's vertex buffer read from guest memory (VertexBuffer::source), 512 bytes or more, is copied once into the
+    // room after the vertex ring (vcache_base_, vcache_bytes_; the same VkBuffer, so a pull draw reaches it through its
+    // one binding) and bound there by every later draw of the same vertices (the same source, count and strides) until
+    // that memory is written: the CPU's flush of it (FlushRegion: the game flushes what it writes, as the console's
+    // GPU needs) or a write of the GPU's there (a fill, transfer, DMA or write-back: wherever the texture cache is told
+    // of one), VcDrop. A sample of the vertices (VcSpot: 64 bytes at four places) is compared at each use as well, as
+    // the texture cache's spot check does. MHXX's Bherna copies 3.3 MB of vertices a frame into the ring, nearly all of
+    // them the same every frame (the CPU flushes about 430 KB a frame). The room is used in order; when it is full the
+    // recording is submitted, the GPU waited for and the cache emptied (VcReset). MH4N_VERTEX_CACHE_MB=0: off.
+    struct VcKey {
+        const u8* source = nullptr;
+        u32 vertices = 0, stride = 0, source_stride = 0;
+        bool operator==(const VcKey&) const = default;
+    };
+    struct VcKeyHash {
+        size_t operator()(const VcKey& k) const {
+            u64 h = reinterpret_cast<std::uintptr_t>(k.source) * 0x9E3779B97F4A7C15ull;
+            h ^= (u64{k.vertices} << 32 | k.stride << 16 | k.source_stride) * 0xC2B2AE3D27D4EB4Full;
+            return static_cast<size_t>(h ^ (h >> 31));
+        }
+    };
+    // (render2) the guest memory an entry of either cache copies, and whether its copy is good: what VcDrop reads, through
+    // the pages index (vc_pages_)
+    struct VcRange {
+        u32 paddr = 0, bytes = 0;  // the guest memory it copies (physical)
+        bool valid = false;
+        bool indexed = false;      // listed in vc_pages_ (an entry's range never changes: the same key, the same memory)
+    };
+    struct VcEntry : VcRange {
+        u64 offset = 0;            // its copy, in the vertex ring's buffer
+        u64 spot = 0;              // VcSpot of the guest memory when it was copied
+        u64 full = 0;              // (MH4N_VCACHE_CHECK) VcFull of it
+        std::vector<u8> whole;     // (VcWholeMax) the guest bytes it was copied from, compared at each use
+    };
+    // MH4N_VCACHE_CHECK=1 (research): every hit of either cache hashes its whole guest range again and logs the hits whose
+    // memory changed with no write told (a stale copy drawn); =2 also copies those again.
+    static int VcCheck() {
+        static const int on = [] {
+            const char* v = std::getenv("MH4N_VCACHE_CHECK");
+            return v != nullptr ? std::atoi(v) : 0;
+        }();
+        return on;
+    }
+    // A use of a copy of up to this many bytes (MH4N_VCACHE_WHOLE, default 4096; 0 none) compares all of the guest memory
+    // it copies, not only VcSpot's sample: a menu's vertices (its bars and slots, a few KB) change in a few bytes the sample
+    // need not see, and MH3U's equipment box was seen alternating between two weapons' sharpness and slots on a Mali-G57
+    // MC1 since the cache came (1.0.2.5), with no write the cache was told of found on the PC. A copy found changed is made
+    // again (vcache_changed). The bytes are kept beside the copy and compared at each use (memcmp: the MH3U village's 377
+    // such uses a frame, 342 KB of its 1.26 MB taken from the cache, vcache_whole_kb); the large buffers, a model's, keep
+    // the sample.
+    static u64 VcWholeMax() {
+        static const u64 max = [] {
+            const char* v = std::getenv("MH4N_VCACHE_WHOLE");
+            return v != nullptr ? std::strtoull(v, nullptr, 10) : u64{4096};
+        }();
+        return max;
+    }
+    static u64 VcFull(const u8* p, u64 n) {
+        u64 h = n * 0x100000001B3ull;
+        u64 i = 0;
+        for (; i + 8 <= n; i += 8) {
+            u64 x;
+            std::memcpy(&x, p + i, 8);
+            h = (h ^ x) * 0x100000001B3ull;
+            h ^= h >> 29;
+        }
+        for (; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+        return h;
+    }
+    // (MH4N_VCACHE_CHECK) where the copies come from: VRAM (the CPU writes it with no flush) or FCRAM, counted by 1 MB
+    void VcWhere(const char* what, u32 paddr, u64 bytes) {
+        const bool vram = paddr >= 0x18000000u && paddr < 0x18600000u;
+        if (vc_list_bytes_ != 0 && paddr < vc_list_paddr_ + vc_list_bytes_ && vc_list_paddr_ < paddr + bytes && ++vc_in_list_ <= 50) {
+            MH4N_LOG(Warning, kLog, "vertex cache check: a {} at {:08x} (+{:x}) inside the command list at {:08x} (+{:x})", what,
+                     paddr, bytes, vc_list_paddr_, vc_list_bytes_);
+        }
+        const u32 mb = paddr >> 20;
+        if (vc_where_.insert((vram ? 0x80000000u : 0u) | (mb << 1) | (what[0] == 'i' ? 1u : 0u)).second) {
+            MH4N_LOG(Info, kLog, "vertex cache check: a {} copied from {} {:08x} (+{:x})", what, vram ? "VRAM" : "memory", paddr,
+                     bytes);
+        }
+    }
+    void VcStale(const char* what, const VcRange& e, u64 bytes, u32 count, u32 stride) {
+        ++vc_stale_;
+        if (vc_stale_ <= 200 || vc_stale_ % 1000 == 0) {
+            MH4N_LOG(Warning, kLog, "vertex cache check: a stale {} at {:08x} (+{:x}, {} x {} bytes), {} so far",
+                     what, e.paddr, bytes, count, stride, vc_stale_);
+        }
+    }
+    static u64 VcSpot(const u8* p, u64 n) {
+        u64 h = n * 0x100000001B3ull;
+        if (n < 64) {  // (a short one whole: the samples below would read past its end)
+            for (u64 i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+            return h ^ (h >> 29);
+        }
+        const u64 at[4] = {0, (n / 3) & ~u64{7}, (2 * n / 3) & ~u64{7}, n - 16};
+        for (u64 a : at) {
+            u64 x, y;
+            std::memcpy(&x, p + a, 8);
+            std::memcpy(&y, p + a + 8, 8);
+            h = (h ^ x) * 0x100000001B3ull;
+            h = (h ^ y) * 0x100000001B3ull;
+            h ^= h >> 29;
+        }
+        return h;
+    }
+    // The buffer's copy in the cache (its offset in the vertex ring's buffer): the one made before, or one made now in
+    // `room` bytes (the caller made sure they are free).
+    u64 VcLookup(const vertex::VertexBuffer& b, u64 room) {
+        const u64 guest = u64{b.source_stride} * b.vertex_count;
+        const u64 spot = VcSpot(b.source, guest);
+        VcEntry& e = vcache_[VcKey{b.source, b.vertex_count, b.stride, b.source_stride}];
+        const bool whole = guest <= VcWholeMax();
+        if (e.valid && e.spot == spot && whole) {
+            ++frame_.vcache_whole;
+            frame_.vcache_whole_bytes += guest;
+            if (e.whole.size() != guest || std::memcmp(e.whole.data(), b.source, guest) != 0) {
+                ++frame_.vcache_changed;
+                if (VcCheck() != 0) VcStale("vertex buffer (whole)", e, guest, b.vertex_count, b.source_stride);
+                e.valid = false;
+            }
+        }
+        if (e.valid && e.spot == spot && !whole && VcCheck() != 0 && VcFull(b.source, guest) != e.full) {
+            VcStale("vertex buffer", e, guest, b.vertex_count, b.source_stride);
+            if (VcCheck() >= 2) e.valid = false;
+        }
+        if (e.valid && e.spot == spot) {
+            ++frame_.vcache_hits;
+            frame_.vcache_hit_bytes += b.Bytes();
+            return vcache_base_ + e.offset;
+        }
+        frame_.vcache_misses += 1;
+        frame_.vcache_copy_bytes += b.Bytes();
+        const u64 at = vcache_next_;
+        vcache_next_ += room;
+        const std::shared_ptr<rhi::Buffer>& buffer = vertex_ring_->GetBuffer();
+        b.CopyTo(buffer->Mapped().data() + vcache_base_ + at);  // from guest memory
+        buffer->Flush(vcache_base_ + at, b.Bytes());               // (a no-op on coherent memory)
+        e.paddr = b.source_paddr;
+        e.bytes = static_cast<u32>(std::min<u64>(guest, 0xFFFFFFFFu));
+        e.offset = at;
+        e.spot = spot;
+        if (whole) e.whole.assign(b.source, b.source + guest);
+        if (VcCheck() != 0) {
+            e.full = VcFull(b.source, guest);
+            VcWhere("vertex buffer", b.source_paddr, guest);
+        }
+        e.valid = true;
+        VcIndex(e);
+        return vcache_base_ + at;
+    }
+    // (render2) An entry listed under every 4 KB page of guest memory it copies, once (VcDrop).
+    void VcIndex(VcRange& r) {
+        if (r.indexed || r.bytes == 0) return;
+        r.indexed = true;
+        for (u64 page = r.paddr >> 12; page <= (u64{r.paddr} + r.bytes - 1) >> 12; ++page) {
+            vc_pages_[static_cast<u32>(page)].push_back(&r);
+        }
+    }
+    // Guest memory [begin, begin + size) was written: the copies of it are no longer used (their room stays taken until
+    // the next VcReset: a submitted draw may still read it).
+    void VcDrop(u32 begin, u64 size) {
+        const u64 end = u64{begin} + size;
+        // (render2) The entries under the range's pages only (every entry is listed under the pages it copies, VcIndex):
+        // the game flushes a few ranges a frame, and each one looked at every entry of both caches, 500-odd, 6.5 % of the
+        // Moto's renderer in a quest. A range with more pages than there are entries is looked at the old way.
+        const u64 first_page = begin >> 12, last_page = size == 0 ? first_page : (end - 1) >> 12;
+        if (VcPagesOn() && last_page - first_page + 1 <= vcache_.size() + plcache_.size()) {
+            if (size == 0) return;
+            for (u64 page = first_page; page <= last_page; ++page) {
+                const auto it = vc_pages_.find(static_cast<u32>(page));
+                if (it == vc_pages_.end()) continue;
+                for (VcRange* r : it->second) {
+                    if (r->valid && u64{r->paddr} < end && begin < u64{r->paddr} + r->bytes) {
+                        r->valid = false;
+                        ++frame_.vcache_drops;
+                    }
+                }
+            }
+            return;
+        }
+        for (auto& [key, e] : vcache_) {
+            if (e.valid && u64{e.paddr} < end && begin < u64{e.paddr} + e.bytes) {
+                e.valid = false;
+                ++frame_.vcache_drops;
+            }
+        }
+        for (auto& [key, e] : plcache_) {
+            if (e.valid && u64{e.paddr} < end && begin < u64{e.paddr} + e.bytes) {
+                e.valid = false;
+                ++frame_.vcache_drops;
+            }
+        }
+    }
+    // A pull draw's list and its triangle table (WritePullList, WritePullTriangles) are the same as long as the list in
+    // guest memory is: kept in the vertex cache's room too, by the list's place, length, index size and topology, and
+    // let go the same way (VcDrop, VcSpot, VcReset). The flip pass reads them there (its job's list and table words).
+    struct PlKey {
+        const u8* source = nullptr;
+        u32 count = 0;
+        u8 u16 = 0, topology = 0;
+        bool operator==(const PlKey&) const = default;
+    };
+    struct PlKeyHash {
+        size_t operator()(const PlKey& k) const {
+            u64 h = reinterpret_cast<std::uintptr_t>(k.source) * 0x9E3779B97F4A7C15ull;
+            h ^= (u64{k.count} << 16 | u64{k.u16} << 8 | k.topology) * 0xC2B2AE3D27D4EB4Full;
+            return static_cast<size_t>(h ^ (h >> 31));
+        }
+    };
+    struct PlEntry : VcRange {     // (VcRange: the list in guest memory, physical)
+        u64 offset = 0;            // its list's words, then its table's, in the vertex ring's buffer
+        u32 kept = 0;              // the triangles the table names (WritePullTriangles)
+        u64 spot = 0;
+        u64 full = 0;              // (MH4N_VCACHE_CHECK)
+        std::vector<u8> whole;     // (VcWholeMax) the list's guest bytes, compared at each use
+    };
+    static bool VcPagesOn() {  // (render2) MH4N_VC_PAGES=0: VcDrop looks at every entry, as before
+        static const bool on = Render2On("MH4N_VC_PAGES");
+        return on;
+    }
+    bool PlCacheable(const vertex::LoadedDraw& d) const {
+        // (a deferred list is read as the guest has it: index_source, whose values LoadInto copied into `list` unchanged)
+        return d.indices_deferred && d.index_source != nullptr && d.index_source_paddr != 0 &&
+               pull_list_words_ != 0 && d.count * (d.index_source_u16 ? 2u : 1u) >= 16;
+    }
+    // The draw's list and table: those kept before, or written now into `room` bytes of the cache's room (the caller made
+    // sure they are free). Sets pull_cached_list_word_ and pull_cached_table_word_; returns the triangles kept.
+    u32 PlLookup(const vertex::LoadedDraw& d, u64 room) {
+        const u32 bytes = d.count * (d.index_source_u16 ? 2u : 1u);
+        const u64 spot = VcSpot(d.index_source, bytes);
+        PlEntry& e = plcache_[PlKey{d.index_source, d.count, static_cast<u8>(d.index_source_u16 ? 1 : 0),
+                                    static_cast<u8>(d.topology)}];
+        const bool whole = bytes <= VcWholeMax();
+        if (e.valid && e.spot == spot && whole) {
+            ++frame_.vcache_whole;
+            frame_.vcache_whole_bytes += bytes;
+            if (e.whole.size() != bytes || std::memcmp(e.whole.data(), d.index_source, bytes) != 0) {
+                ++frame_.vcache_changed;
+                if (VcCheck() != 0) VcStale("index list (whole)", e, bytes, d.count, d.index_source_u16 ? 2u : 1u);
+                e.valid = false;
+            }
+        }
+        if (e.valid && e.spot == spot && !whole && VcCheck() != 0 && VcFull(d.index_source, bytes) != e.full) {
+            VcStale("index list", e, bytes, d.count, d.index_source_u16 ? 2u : 1u);
+            if (VcCheck() >= 2) e.valid = false;
+        }
+        if (!(e.valid && e.spot == spot)) {
+            const u64 at = vcache_next_;
+            vcache_next_ += room;
+            const std::shared_ptr<rhi::Buffer>& buffer = vertex_ring_->GetBuffer();
+            u8* out = buffer->Mapped().data() + vcache_base_ + at;
+            WritePullList(d, out);
+            const u32 kept = WritePullTriangles(d, reinterpret_cast<u32*>(out + 4 * u64{pull_list_words_}));
+            buffer->Flush(vcache_base_ + at, 4 * (u64{pull_list_words_} + pull_table_words_));
+            e.paddr = d.index_source_paddr;
+            e.bytes = bytes;
+            e.offset = at;
+            e.kept = kept;
+            e.spot = spot;
+            if (whole) e.whole.assign(d.index_source, d.index_source + bytes);
+            if (VcCheck() != 0) {
+                e.full = VcFull(d.index_source, bytes);
+                VcWhere("index list", d.index_source_paddr, bytes);
+            }
+            e.valid = true;
+            VcIndex(e);
+            ++frame_.plcache_misses;
+        } else {
+            ++frame_.plcache_hits;
+        }
+        pull_cached_list_word_ = static_cast<u32>((vcache_base_ + e.offset) / 4);
+        pull_cached_table_word_ = pull_cached_list_word_ + pull_list_words_;
+        return e.kept;
+    }
+
+    // The room is full: the recording submitted, the GPU waited for (its draws may read any of it), the cache emptied.
+    void VcReset() {
+        FlushRecording();
+        if (last_submit_ != 0) backend_->WaitIdle(last_submit_);
+        vcache_.clear();
+        plcache_.clear();
+        vc_pages_.clear();
+        vcache_next_ = 0;
+        ++frame_.vcache_resets;
+        EnsureRecording();
+    }
+
+
     u64 PullBytes() const {
         return 4 * (shader::kPullHeaderWords + u64{pull_list_words_} + u64{pull_table_words_} +
                     4 * u64(pull_high_ - pull_low_ + 1) + 3 * u64{pull_triangles_});
@@ -8505,6 +9291,71 @@ private:
     u64 spot_check_ns_ = 0;  // the texture cache's last NextFrame (MH4N_SPOT_CHECK_MIN_US)
     gx::GxEngine gx_;
     pica::CommandProcessor processor_;
+    // (render2) the command lists decoded ahead (pica_front.h): the decoding thread, made at the queue's first command
+    // (AheadGpu; never without the queue), and the processor's state as each replayed draw saw it
+    std::unique_ptr<PicaFront> front_;
+    std::once_flag front_once_;
+    std::atomic<bool> front_on_{false};
+    std::atomic<bool> inline_state_{false};  // (LoadInitState before any command: decoded on the renderer thread for good)
+    pica::PicaState mirror_;
+    u32 replay_list_serial_ = 0;
+    mutable u64 front_waits_last_ = 0, front_wait_ns_last_ = 0;  // (PeekCounters)
+    // (render2) the draw being replayed's CPU path, when the decoding thread ran it (PicaFront::CpuResult; null otherwise)
+    const PicaFront::CpuResult* ahead_cpu_ = nullptr;
+    cpuvertex::CpuReason CpuReasonOf(const pica::DrawCall& draw) const {
+        return ahead_cpu_ != nullptr ? ahead_cpu_->reason : cpuvertex::CpuPathReason(draw, assembler_.IsEmpty());
+    }
+    // the runner told of a draw it does not run (its view of the geometry unit's uniforms): the decoding thread's, when it
+    // has the CPU path
+    void NoteRunner(const pica::DrawCall& draw) {
+        if (ahead_cpu_ == nullptr) {
+            runner_.NoteDraw(draw);
+        }
+    }
+    // The queue's caller's thread: the decoding thread made once, if MH4N_PICA_AHEAD (or MH4N_RENDER2) is not 0. Its first
+    // command is the queue's first one, so it decodes every command the renderer gets.
+    bool EnsureFront() {
+        // (off unless MH4N_PICA_AHEAD=1: on a Moto g06 the quest lost 1.5-5 FPS with it, the renderer sent to the small
+        // cores more often; docs/research/mhxx-perf.md, Round 5)
+        static const bool on = [] {
+            const char* v = std::getenv("MH4N_PICA_AHEAD");
+            return Render2On(nullptr) && ((v != nullptr && *v == '1') || AheadSyncTest());
+        }();
+        // (not once the renderer's own processor has a state the decoding thread's would not: a loaded INIT state)
+        if (!on || (!front_on_.load(std::memory_order_acquire) && inline_state_.load(std::memory_order_acquire))) return false;
+        std::call_once(front_once_, [this] {
+            front_ = std::make_unique<PicaFront>(host_, options_.register_write_log);
+            mirror_ = processor_.state();  // (the processor's state so far: what the decoding thread's starts from)
+            front_on_.store(true, std::memory_order_release);
+            MH4N_LOG(Info, kLog, "the command lists are decoded ahead, on a thread of their own");
+        });
+        return true;
+    }
+    // MH4N_PICA_AHEAD_SYNC=1 (a test, the runner without the queue): every command decoded on the decoding thread and
+    // replayed at once, so a deterministic run checks the replay's draws against the renderer's own decoding
+    static bool AheadSyncTest() {
+        static const bool on = [] {
+            const char* v = std::getenv("MH4N_PICA_AHEAD_SYNC");
+            return v != nullptr && *v == '1';
+        }();
+        return on;
+    }
+    // The renderer thread: the next decoded command's draws and interrupts, in order
+    void ReplayAhead() {
+        std::unique_ptr<PicaFront::Outcome> o = front_->Take();
+        const bool ok = PicaFront::Replay(
+            *o, mirror_, replay_list_serial_,
+            [this](const pica::DrawCall& call, const PicaFront::CpuResult& cpu) {
+                ahead_cpu_ = cpu.present ? &cpu : nullptr;
+                Draw(call);
+                ahead_cpu_ = nullptr;
+            },
+            [this](Interrupt id, u64 delay) { host_.SignalInterrupt(id, delay); });
+        if (!ok) {
+            MH4N_LOG(Error, kLog, "a command decoded ahead could not be replayed (outcome {})", o->seq);
+        }
+        front_->Recycle(std::move(o));
+    }
     const fragment::FeatureRegistry* registry_;
     const u32 scale_;  // the internal resolution, 1 to kMaxScale
     const bool async_;  // --async-screens
@@ -8559,6 +9410,35 @@ private:
     std::unique_ptr<texture::AsyncDecoder> decoder_;
     std::unique_ptr<fragment::sampling::SamplerCache> samplers_;
     std::map<TexImageKey, TexImage> texture_images_;
+    // (render2) the last images TextureImage found, kept while none has been erased since (tex_image_gen_): every texture
+    // of every draw searched the map, six cache keys compared at each step
+    struct RecentTexImage {
+        TexImageKey key;
+        std::map<TexImageKey, TexImage>::iterator it;
+        u64 gen = 0;
+    };
+    std::array<RecentTexImage, 4> recent_tex_images_{};
+    u64 tex_image_gen_ = 1;
+    std::map<TexImageKey, TexImage>::iterator FindTexImage(const TexImageKey& key) {
+        static const bool on = Render2On("MH4N_RECENT_TEXTURES");
+        if (!on) return texture_images_.find(key);
+        for (size_t i = 0; i < recent_tex_images_.size(); ++i) {
+            const RecentTexImage& r = recent_tex_images_[i];
+            if (r.gen == tex_image_gen_ && r.key.cube == key.cube && r.key.faces[0] == key.faces[0] &&
+                (!key.cube || r.key.faces == key.faces)) {
+                const RecentTexImage hit = r;
+                for (size_t j = i; j > 0; --j) recent_tex_images_[j] = recent_tex_images_[j - 1];
+                recent_tex_images_[0] = hit;
+                return hit.it;
+            }
+        }
+        const auto it = texture_images_.find(key);
+        if (it != texture_images_.end()) {
+            for (size_t j = recent_tex_images_.size() - 1; j > 0; --j) recent_tex_images_[j] = recent_tex_images_[j - 1];
+            recent_tex_images_[0] = RecentTexImage{key, it, tex_image_gen_};
+        }
+        return it;
+    }
     u64 texture_bytes_ = 0;
     u64 textures_released_ = 0;           // images let go (the budget, the memory short)
     HdTextures hd_;                       // HD texture packs (hd_textures.h)
@@ -8594,6 +9474,11 @@ private:
     bool null_cleared_ = false;
     bool binding_textures_ = false;
     bool levels_missing_in_draw_ = false;
+    // (mipmaps) SetMipmaps as the draws take it (TakeMipmaps, at each screen picture), and TextureImage's level keys
+    bool mipmaps_ = true;
+    std::vector<texture::CacheKey> level_keys_;
+    std::vector<std::pair<std::shared_ptr<rhi::Image>, u64>> tex_old_;  // (replaced while bound, and the recording that bound it)
+    u32 levels_remade_told_ = 0;
     u64 last_vs_source_ = 0;  // the vertex program the last draw registered with the builder (DrawImpl)
     // the flags the hidden touch screen's draws left out had (DrawImpl: given to the next draw that is prepared)
     pica::DirtyRegs touch_dirty_{};
@@ -8624,6 +9509,49 @@ private:
     rhi::Rect sprite_readback_box_{};
     std::array<const char*, 8> stub_names_{};
     size_t stub_count_ = 0;
+    // (render2) the keys PrepareAccelerated found ready, by their hash (a pipeline never leaves the provider), and the
+    // handle of the draw being prepared when its key is one of them (DrawDesc::ready)
+    struct ReadyKey {
+        u64 sig = 0;
+        PipelineHandle handle;
+        bool valid = false;
+    };
+    static constexpr size_t kReadyKeys = 4096;
+    std::vector<ReadyKey> ready_keys_ = std::vector<ReadyKey>(kReadyKeys);
+    const PipelineHandle* ready_handle_ = nullptr;
+    u64 ready_frag_serial_ = 1;  // the fragment key's changes so far (DrawImpl: FragmentKeyHash)
+    u64 fragment_hash_serial_ = 0, fragment_hash_ = 0;  // (FragmentKeyHash: the fragment key's hash, by its serial)
+    u64 FragmentKeyHash(const fragment::FragmentKey& key, u64 serial) {
+        if (serial == 0) return fragment::HashKey(key);
+        if (serial != fragment_hash_serial_) {
+            fragment_hash_ = fragment::HashKey(key);
+            fragment_hash_serial_ = serial;
+        }
+        return fragment_hash_;
+    }
+    static bool ReadyKeysOn() {
+        static const bool on = Render2On("MH4N_READY_KEYS");
+        return on;
+    }
+    // MH4N_READY_KEYS_CHECK=1 (a debugging aid): each slot keeps its whole key too, and a draw whose hash finds a slot is
+    // compared with it in full (the fragment key's 280 bytes included); one that differs is counted
+    // (ready_key_mismatches), its first ones logged, and prepared as without the slot.
+    std::vector<PipelineKey> ready_check_keys_ = [] {
+        const char* v = std::getenv("MH4N_READY_KEYS_CHECK");
+        return std::vector<PipelineKey>(v != nullptr && *v == '1' ? kReadyKeys : 0);
+    }();
+    u64 ready_key_checks_ = 0, ready_key_mismatches_ = 0;
+    bool ReadyKeyMismatch(size_t index, const PipelineKey& key) {
+        if (ready_check_keys_.empty()) return false;
+        ++ready_key_checks_;
+        if (ready_check_keys_[index] == key) return false;
+        if (++ready_key_mismatches_ <= 8) {
+            MH4N_LOG(Warning, kLog, "MH4N_READY_KEYS_CHECK: a draw's key hash found a ready key that is another key (slot {}, "
+                                    "hash {:016x} against {:016x}; {} of {} checks)", index, key.Hash(),
+                     ready_check_keys_[index].Hash(), ready_key_mismatches_, ready_key_checks_);
+        }
+        return true;
+    }
     PipelineKey last_ready_key_{};  // the last key PrepareAccelerated found ready (a pipeline never leaves the provider)
     bool last_ready_valid_ = false;
     // the draw path's lists, kept from draw to draw so that a draw allocates none (BindTextures, BindUnit, DrawImpl)
@@ -8700,6 +9628,150 @@ private:
     bool last_transfer_touch_ = false;  // the last display transfer went to the touch screen
     u32 transfer_alternations_ = 0;     // the transfers in a row that went to the other screen than the one before
     u32 touch_source_ = 0;              // the colour target the touch screen's last transfer read (its address)
+    // (render2) The hidden touch screen's turn told by its first draw: MHXX draws both screens into one colour buffer and
+    // waits for each turn's command list before its transfer, so the queue never holds the touch screen's transfer when
+    // its turn begins (NextIsTouchTurn) and its draws were made whenever the turns did not alternate (in a quest: T B T B
+    // T T T B). The shape of a turn's first draw into touch_source_ (its framebuffer size, register 0x11E, and its
+    // viewport, 0x41, 0x43 and 0x68) is learnt from the turns that end in a touch screen's transfer and in a top screen's
+    // one; once a shape has ended 8 turns of the touch screen and never one of the top screen, a turn that begins with it
+    // is the touch screen's (touch_phase_ from that draw). A turn so told that ends in a top screen's transfer (its draws
+    // left out: a wrong frame) is logged and its shape never used again. MH4N_TOUCH_SHAPE=0: as before.
+    struct TurnShape {
+        u64 key = 0;
+        u32 touch_turns = 0, top_turns = 0;
+        u64 last_use = 0;    // (the table's clock at its last turn: the least recent goes first)
+        bool touch_size = false;  // its viewport is the touch screen's size (240 x 320, a guard band allowed): only such a
+                                  // shape is ever a candidate
+        s32 viewport_x = 0, viewport_y = 0;  // (its viewport's size, for the log)
+    };
+    std::vector<TurnShape> turn_shapes_;
+    TurnShape spare_shape_;    // (a turn's shape when the table is full of shapes that ended a top screen's turn)
+    u64 shape_clock_ = 0;
+    u64 turn_first_size_ = 0;      // this turn's first draw into touch_source_: its shape (0: none yet)
+    bool turn_touch_size_ = false;  // ... and its viewport is the touch screen's size
+    s32 turn_viewport_x_ = 0, turn_viewport_y_ = 0;
+    u32 shape_transfers_ = 0;      // (the shapes logged after 200 and 2000 transfers)
+    bool turn_by_shape_ = false;   // this turn was told the touch screen's by that
+    u64 shape_turns_told_ = 0, shape_wrong_ = 0;
+    static bool TouchShapeOn() {
+        static const bool on = Render2On("MH4N_TOUCH_SHAPE");
+        return on;
+    }
+    // (fix1208) The order's guess checked against the turn's first draw (TouchTurnByShape); MH4N_TOUCH_ORDER_CHECK=0: not
+    static bool TouchOrderCheckOn() {
+        static const bool on = [] {
+            const char* v = std::getenv("MH4N_TOUCH_ORDER_CHECK");
+            return v == nullptr || *v != '0';
+        }();
+        return on;
+    }
+    u64 order_wrong_ = 0;  // (fix1208) turns the order took for the touch screen's that were the top screen's
+    // The table is bounded (64 shapes): a new shape takes the place of the least recently used one that never ended a top
+    // screen's turn. One that did is never forgotten (it would be learnt again from nothing, and could pass for the touch
+    // screen's); with the table full of those a new shape is counted in spare_shape_, which is never a candidate.
+    TurnShape& ShapeOf(u64 key, bool touch_size) {
+        ++shape_clock_;
+        for (TurnShape& t : turn_shapes_) {
+            if (t.key == key) {
+                t.last_use = shape_clock_;
+                return t;
+            }
+        }
+        TurnShape fresh{key};
+        fresh.last_use = shape_clock_;
+        fresh.touch_size = touch_size;
+        fresh.viewport_x = turn_viewport_x_;
+        fresh.viewport_y = turn_viewport_y_;
+        if (turn_shapes_.size() < 64) {
+            turn_shapes_.push_back(fresh);
+            return turn_shapes_.back();
+        }
+        TurnShape* oldest = nullptr;
+        for (TurnShape& t : turn_shapes_) {
+            if (t.top_turns == 0 && (oldest == nullptr || t.last_use < oldest->last_use)) oldest = &t;
+        }
+        if (oldest == nullptr) {
+            spare_shape_ = fresh;
+            spare_shape_.touch_size = false;
+            return spare_shape_;
+        }
+        *oldest = fresh;
+        return *oldest;
+    }
+    void TouchTurnByShape(u64 size_word, u32 viewport_x, u32 viewport_y) {
+        size_word |= 1;  // (never 0: "none yet")
+        if (turn_first_size_ != 0) {
+            return;  // (only a turn's first draw tells it)
+        }
+        turn_first_size_ = size_word;
+        // (the viewport's size, as MakeGeometry reads it: the touch screen's is 240 x 320 in the framebuffer's orientation)
+        turn_viewport_x_ = static_cast<s32>(pica::Float24ToFloat(pica::BitsOf(viewport_x, 0, 24)) * 2);
+        turn_viewport_y_ = static_cast<s32>(pica::Float24ToFloat(pica::BitsOf(viewport_y, 0, 24)) * 2);
+        // (the touch screen's 240 x 320, with the guard band a game draws around it: XX's first draw of the touch screen's
+        // turn has 248 x 336; the top screen's 400 rows and more are never taken)
+        turn_touch_size_ = turn_viewport_x_ >= 240 && turn_viewport_x_ <= 256 && turn_viewport_y_ >= 320 && turn_viewport_y_ <= 352;
+        // (fix1208, #mh-bug-reports "lag with the second screen hidden", MHXX's mhxn 1ed4049c) A turn the order took for
+        // the hidden touch screen's (NoteScreenTransfer: four transfers alternating, or the queue holding its transfer)
+        // whose first draw into the target has the top screen's size (400 rows or more: 248x400, 424, 520 and 528 in
+        // MH4U, MH3U and XX; the touch screen's are 248x336) is the top screen's: its draws are made. Where the turns broke
+        // the order (XX's quests: T B T B T T T B) the top screen's own turn had all its draws left out and the top screen
+        // showed its last picture again, silently: a player's XX at 30 FPS showed 20.7 new pictures a second with the
+        // touch screen hidden against 29.5 shown, the FPS counter at 30 both ways. MH4N_TOUCH_ORDER_CHECK=0: as before.
+        if (touch_phase_) {
+            if (turn_viewport_y_ >= 400 && TouchOrderCheckOn()) {
+                touch_phase_ = false;
+                ++order_wrong_;
+                if (order_wrong_ == 1 || order_wrong_ == 100 || order_wrong_ % 10000 == 0) {
+                    MH4N_LOG(Info, kLog, "a turn the order took for the hidden touch screen's began with the top screen's "
+                                         "shape {:016x} ({}x{}): its draws are made ({} so far)",
+                             size_word, turn_viewport_x_, turn_viewport_y_, order_wrong_);
+                }
+            }
+            return;  // (the touch screen's, as the order said: left out, its shape learnt at its transfer)
+        }
+        const bool hidden = touch_forced_hidden_ || TouchDutyHidden() ||
+                            (touch_skip_enabled_.load(std::memory_order_relaxed) && !touch_shown_.load(std::memory_order_relaxed));
+        if (!TouchShapeOn() || !hidden) {
+            return;
+        }
+        const TurnShape& t = ShapeOf(size_word, turn_touch_size_);
+        if (t.touch_size && t.touch_turns >= 8 && t.top_turns == 0) {
+            touch_phase_ = true;
+            turn_by_shape_ = true;
+            ++shape_turns_told_;
+            if (shape_turns_told_ == 1) {
+                MH4N_LOG(Info, kLog, "the hidden touch screen's turns told by their first draw's shape {:016x}: its "
+                                     "draws into {:08x} are left out", size_word, touch_source_);
+            }
+        }
+    }
+    void NoteTurnShape(bool touch) {
+        if (turn_first_size_ != 0) {
+            TurnShape& t = ShapeOf(turn_first_size_, turn_touch_size_);
+            if (touch) {
+                t.touch_turns = std::min<u32>(t.touch_turns + 1, 1000000);
+            } else {
+                t.top_turns = std::min<u32>(t.top_turns + 1, 1000000);
+                if (turn_by_shape_) {
+                    ++shape_wrong_;
+                    MH4N_LOG(Warning, kLog, "a turn told the touch screen's by its shape {:016x} ended in a top "
+                                            "screen's transfer: its draws were left out (that size is not used again)",
+                             turn_first_size_);
+                }
+            }
+        }
+        turn_first_size_ = 0;
+        turn_by_shape_ = false;
+        ++shape_transfers_;
+        if (TouchShapeOn() && (shape_transfers_ == 200 || shape_transfers_ == 2000)) {
+            std::string line;
+            for (const TurnShape& t : turn_shapes_) {
+                line += fmt::format(" {:016x} ({}x{}): {} touch {} top;", t.key, t.viewport_x, t.viewport_y, t.touch_turns,
+                                    t.top_turns);
+            }
+            MH4N_LOG(Info, kLog, "the turns' first draws' shapes after {} transfers:{}", shape_transfers_, line);
+        }
+    }
     bool touch_phase_ = false;          // the draws until the next transfer are the hidden touch screen's: left out
     bool touch_phase_told_ = false;
     bool touch_turn_hidden_ = false;    // (1.0.2) the touch screen was hidden at the last top screen's transfer
@@ -8725,6 +9797,15 @@ private:
     u32 pull_triangles_ = 0, pull_corners_ = 0, pull_list_words_ = 0, pull_list_form_ = 0, pull_table_words_ = 0;
     s32 pull_base_vertex_ = 0;
     bool pull_prefill_indices_ = false;  // the pull draws' indices are filled on the CPU first (Mali; EnsureRenderer)
+    // the vertex cache (VcLookup): its room in the vertex ring's buffer, the next free byte there, its copies
+    u64 vcache_bytes_ = 0, vcache_base_ = 0, vcache_next_ = 0;
+    u64 vc_stale_ = 0;  // (MH4N_VCACHE_CHECK) the stale hits seen
+    std::unordered_set<u32> vc_where_;  // (MH4N_VCACHE_CHECK) the regions told (VcWhere)
+    u32 vc_list_paddr_ = 0, vc_list_bytes_ = 0, vc_lists_told_ = 0, vc_in_list_ = 0;  // (MH4N_VCACHE_CHECK) the list being run
+    std::unordered_map<VcKey, VcEntry, VcKeyHash> vcache_;
+    std::unordered_map<PlKey, PlEntry, PlKeyHash> plcache_;  // the pull draws' lists and tables there (PlLookup)
+    std::unordered_map<u32, std::vector<VcRange*>> vc_pages_;  // (render2) both caches' entries by guest page (VcIndex)
+    u32 pull_cached_list_word_ = 0, pull_cached_table_word_ = 0;  // ... this draw's, or 0
     s64 pull_low_ = 0, pull_high_ = 0;  // ... the range of its vertices
     // A pull draw's compute passes (RecordFixupPasses; the words of the vertex ring's and the uniform ring's buffers).
     struct PullJob {
@@ -8872,6 +9953,19 @@ void SetShadows(bool on) {
     g_shadows.store(on, std::memory_order_relaxed);
 }
 
+void SetMipmaps(bool on) {
+    g_mipmaps.store(on, std::memory_order_relaxed);
+}
+
+bool Mipmaps() {
+    // MH4N_MIPMAPS=0|1 (an A/B with one build): over the app's setting
+    static const int forced = [] {
+        const char* v = std::getenv("MH4N_MIPMAPS");
+        return v == nullptr || *v == '\0' ? -1 : (*v == '0' ? 0 : 1);
+    }();
+    return forced >= 0 ? forced == 1 : g_mipmaps.load(std::memory_order_relaxed);
+}
+
 void SetPs1Textures(int level) {
     g_ps1_textures.store(std::clamp(level, 0, kPs1MaxLevel), std::memory_order_relaxed);
 }
@@ -8937,6 +10031,10 @@ MH4N_OPTION("runner", "--shadows", "on|off",
             "--gpu native: the shadow maps drawn (on, the default), or not (off: no shadow-write draws and no clear of them; each map "
             "cleared once to nothing in the way, so nothing is in shadow). An app changes it while the game runs (SetShadows)");
 
+MH4N_OPTION("runner", "--mipmaps", "on|off",
+            "--gpu native: the textures' own mipmap levels, after level 0 in memory, sampled with their units' filters, levels and "
+            "LOD bias (on, the default), or level 0 alone (off: as before). MH4N_MIPMAPS=0|1 overrides it. An app changes it "
+            "while the game runs (SetMipmaps)");
 MH4N_OPTION("runner", "--ps1-geometry", "on|off",
             "--gpu native: PS1 style's geometry, the 3D world's vertices snapped to a 240-cell grid and its textures affine "
             "(off, the default: as the game draws them). An app changes it while the game runs (SetPs1Geometry)");
@@ -8949,6 +10047,10 @@ MH4N_REGISTER(GpuFactory, "native", [](Host& host, const Options& options) -> st
     if (options.Has("--shadows")) {  // (process-wide: SetShadows)
         const std::string shadows = options.GetString("--shadows", "on");
         SetShadows(!(shadows == "off" || shadows == "0" || shadows == "false" || shadows == "no"));
+    }
+    if (options.Has("--mipmaps")) {  // (process-wide: SetMipmaps)
+        const std::string mipmaps = options.GetString("--mipmaps", "on");
+        SetMipmaps(!(mipmaps == "off" || mipmaps == "0" || mipmaps == "false" || mipmaps == "no"));
     }
     if (options.Has("--ps1-geometry")) {  // (process-wide: SetPs1Geometry)
         const std::string geometry = options.GetString("--ps1-geometry", "off");

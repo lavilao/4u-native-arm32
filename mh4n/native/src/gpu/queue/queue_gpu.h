@@ -234,6 +234,7 @@ private:
     std::unique_ptr<QueueHost> proxy_; // before inner_: the wrapped GPU is destroyed first
     std::unique_ptr<Gpu> inner_;       // renderer thread only, once the thread runs
     GpuDebug* inner_debug_ = nullptr;
+    AheadGpu* ahead_ = nullptr;  // (render2) the wrapped GPU's (FindGpu): told of each command it queues, as it queues it
     std::exception_ptr start_error_;
 
     mutable std::mutex mutex_;

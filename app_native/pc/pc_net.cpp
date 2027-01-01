@@ -6,12 +6,15 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #include "app_settings.h"
+#include "game_options.h"
 #include "pc_discord.h"
 #include "settings_panel.h"
 #include "settings_pc.h"
 #include "ui.h"
+#include "touch.h"  // (tests, 1.2: PROFILEOTHER, PROFILEZIP)
 
 void pc_net_start() {
     pc_discord_start();
@@ -116,6 +119,9 @@ void pc_net_test_step(const std::string& w, SDL_Window* window) {
 }
 }  // namespace
 
+bool pc_test_live_step(const std::string& w);  // (pc_main.cpp: tests)
+void pc_test_live_shot(unsigned after);
+
 namespace {
 // MH4U_TEST_LIVE: the lines added to the file since the last look (every few frames), and the keys still held
 void live_steps(unsigned, SDL_Window* window) {
@@ -154,6 +160,22 @@ void live_steps(unsigned, SDL_Window* window) {
         SDL_PushEvent(&e);
     };
     if (finger_up != 0 && frame >= finger_up) finger(false, finger_x, finger_y), finger_up = 0;
+    // (fix1208, tests of the touch controls' slides) FINGER <n> down|move|up <x> <y> [ms]: finger n (0..9) at x, y
+    // (fractions of the window), that many ms after the line is read: lines read together make a timed gesture
+    struct Due {
+        Uint64 at;
+        SDL_Event e;
+    };
+    static std::vector<Due> due;
+    for (auto it = due.begin(); it != due.end();) {
+        if (SDL_GetTicks() >= it->at) {
+            it->e.tfinger.timestamp = SDL_GetTicksNS();
+            SDL_PushEvent(&it->e);
+            it = due.erase(it);
+        } else {
+            ++it;
+        }
+    }
     if (path == nullptr || *path == 0 || frame < next_look) return;
     next_look = frame + 6;
     std::ifstream in(path, std::ios::binary);
@@ -189,11 +211,42 @@ void live_steps(unsigned, SDL_Window* window) {
             finger_x = static_cast<float>(std::atof(a.c_str())), finger_y = static_cast<float>(std::atof(b.c_str()));
             finger(true, finger_x, finger_y);
             finger_up = frame + static_cast<Uint64>(std::max(2, std::atoi(c.c_str())));
+        } else if (what == "PROFILEOTHER" || what == "PROFILEZIP") {
+            // (tests, 1.2) PROFILEOTHER <slot> [found]: the settings' Import from another game - the other ports' profiles
+            // looked for, the found one imported into the slot; PROFILEZIP <slot> <path>: Import's .zip (another port's too)
+            if (what == "PROFILEZIP") {
+                touch_profile_import(std::atoi(a.c_str()), line.substr(line.find(b, 11)));
+            } else {
+                const int found = touch_profile_find();
+                if (!b.empty() && std::atoi(b.c_str()) >= 0 && std::atoi(b.c_str()) < found)
+                    touch_profile_import_found(std::atoi(a.c_str()), std::atoi(b.c_str()));
+            }
+            std::string said;
+            if (touch_profile_said(&said)) std::fprintf(stderr, "[app] test (live): %s: %s\n", what.c_str(), said.c_str());
+        } else if (what == "FINGER") {  // FINGER <n> down|move|up <x> <y> [ms]
+            std::string x, y, ms;
+            w >> x >> y >> ms;
+            SDL_Event e{};
+            e.type = b == "down" ? SDL_EVENT_FINGER_DOWN : b == "move" ? SDL_EVENT_FINGER_MOTION : SDL_EVENT_FINGER_UP;
+            e.tfinger.touchID = 7;
+            e.tfinger.fingerID = 100 + std::atoi(a.c_str());
+            e.tfinger.x = static_cast<float>(std::atof(x.c_str())), e.tfinger.y = static_cast<float>(std::atof(y.c_str()));
+            e.tfinger.pressure = b == "up" ? 0.0f : 1.0f;
+            e.tfinger.windowID = SDL_GetWindowID(window);
+            due.push_back({SDL_GetTicks() + static_cast<Uint64>(std::max(0, std::atoi(ms.c_str()))), e});
         } else if (what == "MENU") {
             ui_open_settings();
             pc_settings_test_page(a);
         } else if (what == "CLICK" || what == "TYPE") {
             pc_net_test_step(what == "CLICK" ? "f0:CLICK:" + a + ":" + b : "f0:TYPE:" + line.substr(5), window);
+        } else if (what == "SET") {  // (SET <key> <value>: a game option at the game's next frame, mh4u.ini left as it is)
+            game_option_preview(a, b);
+        } else if (what == "SHOT") {  // (the window saved at the next frame, or after <a> 60ths, as MH4U_TEST_SHOTS does)
+            pc_test_live_shot(static_cast<unsigned>(std::max(1, std::atoi(a.c_str()))));
+        } else if (what.size() > 1 && what[0] == 'f' && what.find(':') != std::string::npos) {
+            // (1.2, as the MHXX and MH3U apps' since 1.0.2: a step of the input script's, MH4U_TEST_INPUT's words - MMOVE,
+            // PADAXIS, PADBUTTON, KEY, DRAG... - its start counted from now)
+            if (!pc_test_live_step(what)) std::fprintf(stderr, "[app] test (live): not understood: %s\n", what.c_str());
         }
     }
 }

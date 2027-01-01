@@ -6,6 +6,7 @@ mh4n_module(
     SOURCES
         hubs.cpp
         link_watch.cpp
+        local_wireless.cpp
         lobby.cpp
         packet.cpp
         room_client.cpp

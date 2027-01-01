@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 
+#include "app_palette.h"
 #include "perfstats.h"
 #ifdef _WIN32
 #include "pc_stats.h"
@@ -41,6 +42,7 @@ void perfstats_set_pc_level(int level) { g_pc_level = level; }
 
 // (MHGU's settings gave these: here the app sets them)
 static std::atomic<bool> g_show_stats{false};
+static std::atomic<int> g_stats_size{0};  // (v11) perfstats_set_size
 static std::atomic<float> g_stats_fps_cap{30.0f};
 static std::atomic<int> g_stats_language{0};
 extern "C" void perfstats_set(bool visible, float fps_cap, bool spanish) {
@@ -93,10 +95,11 @@ jclass device_stats_class(JNIEnv *env) {
 }
 #endif
 
-const ImU32 WINE = IM_COL32(50, 25, 24, 230), RED = IM_COL32(176, 34, 30, 255), MOSS = IM_COL32(80, 142, 54, 255),
-            GOLD = IM_COL32(222, 186, 96, 255), DIM = IM_COL32(222, 186, 96, 150), INK = IM_COL32(244, 232, 200, 255),
+// (the MH4U's dusk violet, app_palette.h, by the old names: WINE the plate, RED and MOSS its two rules)
+const ImU32 WINE = pal::alpha(pal::PANEL, 230), RED = pal::RULE_OUT, MOSS = pal::RULE_IN,
+            GOLD = pal::GOLD, DIM = pal::alpha(pal::GOLD, 150), INK = pal::INK,
             // (the FPS and the temperature: green, gold or red, lighter than the rules' to read well on the plate)
-            GOOD = IM_COL32(132, 204, 96, 255), BAD = IM_COL32(236, 84, 64, 255);
+            GOOD = pal::GOOD, BAD = pal::BAD;
 
 // v with one decimal: a comma in Spanish
 void decimal(char *buf, size_t size, double v, bool comma) {
@@ -177,15 +180,20 @@ extern "C" bool perfstats_rect(float r[4]) {
 }
 
 std::atomic<uint64_t> g_framegen_presents{0};  // (frame_gen.cpp: the made pictures presented)
+// (fix1208) the game's new top-screen pictures the window presented (android_main.cpp), as against the game's frames
+// (g_present_count, the top screen's buffer swaps): fewer means some never reached the screen, and the counter says so,
+// "30 FPS (21 shown)". A player's XX with the touch screen hidden saw about 21 a second while the counter said 30
+std::atomic<uint64_t> g_pictures_presented{0};
 extern "C" void perfstats_draw(float w, float h) {
     // the measures: the frames presented in each half second; the longest gap between two of these calls (the game's
     // frames) in each second, the last whole second's shown (the one going on until there is one)
-    static uint64_t last, win_t0, win_n0, sec_t0, win_g0;
+    static uint64_t last, win_t0, win_n0, sec_t0, win_g0, win_p0;
     static float fps = -1, avg_ms, worst_cur, worst_ms, shown = 0;
     uint64_t now = SDL_GetTicksNS(), n = g_present_count, gn = g_framegen_presents.load(std::memory_order_relaxed);
+    const uint64_t pn = g_pictures_presented.load(std::memory_order_relaxed);
     if (!last || now - last > 5000000000ull) {  // (first shown, or after a long gap: hidden meanwhile, the app paused;
                                                 // a stall of a second or more still shows)
-        win_t0 = sec_t0 = now, win_n0 = n, win_g0 = gn;
+        win_t0 = sec_t0 = now, win_n0 = n, win_g0 = gn, win_p0 = pn;
         fps = -1, worst_cur = worst_ms = 0, shown = 0;
     } else {
         worst_cur = std::max(worst_cur, (now - last) / 1e6f);
@@ -193,8 +201,12 @@ extern "C" void perfstats_draw(float w, float h) {
             double s = (now - win_t0) / 1e9;
             fps = (float)((n - win_n0) / s);
             shown = gn > win_g0 ? (float)((n - win_n0 + gn - win_g0) / s) : 0;  // (frame generation: the frames shown)
+            // (fix1208: without frame generation, the game's pictures presented when a tenth or more never were; only
+            // where the window counts them: pn moves)
+            const float pics = (float)((pn - win_p0) / s);
+            if (shown == 0 && pn > 0 && pics < fps * 0.9f - 1) shown = std::max(pics, 0.5f);
             avg_ms = n > win_n0 ? (float)(s * 1e3 / (double)(n - win_n0)) : 0;
-            win_t0 = now, win_n0 = n, win_g0 = gn;
+            win_t0 = now, win_n0 = n, win_g0 = gn, win_p0 = pn;
         }
         if (now - sec_t0 >= 1000000000ull) worst_ms = worst_cur, worst_cur = 0, sec_t0 = now;
     }
@@ -221,7 +233,7 @@ extern "C" void perfstats_draw(float w, float h) {
     add(f, fps >= cap * .95f ? GOOD : fps >= cap * .75f ? GOLD : BAD);
     add(" FPS", GOLD);
     char sh[16];
-    if (shown > 0) {  // ([Graphics] FrameGen making pictures: "30 FPS (60 shown)")
+    if (shown > 0) {  // ([Graphics] FrameGen making pictures: "30 FPS (60 shown)"; fix1208: or fewer shown, "30 FPS (21 shown)")
         std::snprintf(sh, sizeof sh, "%.0f", shown);
         add(" (", DIM);
         add(sh, INK);
@@ -263,9 +275,11 @@ extern "C" void perfstats_draw(float w, float h) {
     }
 #endif
 
-    // the plate: text 2.6% of the screen's height (smaller, down to 80%, if it would not fit the gap)
+    // the plate: text 2.6% of the screen's height (smaller, down to 80%, if it would not fit the gap); v11, as the MHGU
+    // port's StatsSize: Small 1.8 %, Large 3.4 %
     ImFont *font = ImGui::GetFont();
-    float fs = .026f * h, line = .004f * h, padx = .5f * fs, pady = .22f * fs, tw = 0;
+    const int size = g_stats_size.load(std::memory_order_relaxed);
+    float fs = (size == 1 ? .018f : size == 2 ? .034f : .026f) * h, line = .004f * h, padx = .5f * fs, pady = .22f * fs, tw = 0;
     for (int i = 0; i < nr; i++) tw += font->CalcTextSizeA(fs, FLT_MAX, 0, runs[i].text).x;
     float lo = .49f * w, hi = .76f * w;
     if (tw + 2 * padx > hi - lo) {
@@ -336,3 +350,5 @@ extern "C" void perfstats_draw(float w, float h) {
     }
 #endif
 }
+
+void perfstats_set_size(int size) { g_stats_size.store(size == 1 || size == 2 ? size : 0, std::memory_order_relaxed); }

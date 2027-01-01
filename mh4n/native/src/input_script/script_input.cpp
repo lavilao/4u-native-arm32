@@ -10,7 +10,10 @@
 #include "script_input.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #include "mh4n/clock.h"
@@ -57,6 +60,47 @@ constexpr int kZr = 13;
 ScriptInput::ScriptInput(Schedule::Plan plan, Runtime* runtime, u64 start_tick)
     : plan_(std::move(plan)), runtime_(runtime), start_tick_(start_tick) {}
 
+// MH4N_INPUT_LIVE=<file> (research: a session driven by hand): lines appended to the file while the game runs are
+// presses from now on, as a script's without its WHEN ("A:150", "TOUCH:160:120:200", "CIRCLE:0:1:2000"). Looked at
+// every quarter of a second.
+void ScriptInput::TakeLiveLines(double now_ms) {
+    static const char* const path = std::getenv("MH4N_INPUT_LIVE");
+    if (path == nullptr || *path == 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < live_next_) return;
+    live_next_ = now + std::chrono::milliseconds(250);
+    std::FILE* f = std::fopen(path, "rb");
+    if (f == nullptr) return;
+    std::fseek(f, 0, SEEK_END);
+    const long size = std::ftell(f);
+    if (size > live_read_) {
+        std::string text(static_cast<size_t>(size - live_read_), '\0');
+        std::fseek(f, live_read_, SEEK_SET);
+        const size_t got = std::fread(text.data(), 1, text.size(), f);
+        text.resize(got);
+        const size_t end = text.rfind('\n');
+        if (end != std::string::npos) {
+            live_read_ += static_cast<long>(end + 1);
+            size_t start = 0;
+            while (start <= end) {
+                size_t stop = text.find('\n', start);
+                std::string line = text.substr(start, stop - start);
+                start = stop + 1;
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+                if (line.empty() || line[0] == '#') continue;
+                std::string error;
+                const std::string script = std::to_string(static_cast<long long>(now_ms) + 20) + ":" + line;
+                if (Schedule::ParseInput(script, plan_, error)) {
+                    MH4N_LOG(Info, kLog, "live input: {}", script);
+                } else {
+                    MH4N_LOG(Warning, kLog, "live input: {}: {}", line, error);
+                }
+            }
+        }
+    }
+    std::fclose(f);
+}
+
 InputState ScriptInput::Sample(u64 tick) {
     // The frame counter as it is now: a look at it here, not the value the last safe point saw.
     if (runtime_ != nullptr) {
@@ -65,6 +109,7 @@ InputState ScriptInput::Sample(u64 tick) {
     // The reference's EmulatedMs(): ticks since the program started over the ticks of a ms.
     const double now_ms = static_cast<double>(tick - start_tick_) /
                           (static_cast<double>(kTicksPerSecond) / 1000.0);
+    TakeLiveLines(now_ms);
     const u32 frame = *frame_;
 
     InputState state;

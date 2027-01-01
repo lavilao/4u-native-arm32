@@ -82,6 +82,10 @@ AMD FidelityFX Super Resolution 1.0 (FSR 1: the Upscale filter's, app_native/fsr
     Copyright (c) 2021 Advanced Micro Devices, Inc. MIT licence (FSR1.txt).
     https://github.com/GPUOpen-Effects/FidelityFX-FSR
 
+Snapdragon Game Super Resolution 1 (SGSR 1: the Upscale filter's, app_native/fsr1.cpp)
+    Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. BSD 3-Clause licence (SGSR1.txt).
+    https://github.com/SnapdragonGameStudios/snapdragon-gsr
+
 Basis Universal 2.1.0, its transcoder (HD texture packs' .ktx2 files; mh4n/native/third_party/basisu)
     Copyright (c) 2016-2026 Binomial LLC. Apache License 2.0, with the attribution notices of its NOTICE
     (BasisUniversal.txt). https://github.com/BinomialLLC/basis_universal

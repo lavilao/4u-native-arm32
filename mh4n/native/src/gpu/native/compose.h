@@ -123,6 +123,9 @@ struct DrawDesc {
     // The draw takes the key's fallback (`PipelineKey::AsFallback`, the ubershader) and not its own pipeline: N2-16's
     // fallback (ii), a translated draw whose pipeline is still being built, shaded on the CPU meanwhile.
     bool fallback_only = false;
+    // (render2) The key's own pipeline, ready, when the caller already has it for exactly this draw's key (the renderer's
+    // ready keys, DrawImpl): the composer takes it as it is, without making the key or asking the provider again.
+    const PipelineHandle* ready = nullptr;
 
     // ---- the pass ----
     rhi::TargetPassDesc target;          // Normal: the attachments and area (the draw continues with load)

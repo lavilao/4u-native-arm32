@@ -1671,6 +1671,41 @@ TEST_CASE("native/a_draw_binds_the_texture_its_registers_name_from_guest_memory"
     CHECK(sim.Counter("stubbed:sampling") == 0);
 }
 
+// Mipmaps (native SetMipmaps): a texture's level 1 is in memory right after its level 0, at half its size; a unit whose
+// min_level is 1 reads it (the sampler's min_lod clamps the level of detail), and with mipmaps off level 0 alone is bound.
+TEST_CASE("native/a_unit_with_levels_reads_the_level_after_level_0_in_memory") {
+    if (!test::RequireBackend()) return;
+    constexpr u32 kLevel0 = 16 * 16 * 4, kLevel1 = 8 * 8 * 4;
+    std::vector<u8> memory(kLevel0 + kLevel1);
+    for (u32 i = 0; i < memory.size(); i += 4) {  // (one colour a level: the tiles' order does not matter)
+        const bool level0 = i < kLevel0;
+        memory[i] = 0xFF, memory[i + 1] = level0 ? 0x30 : 0xC0, memory[i + 2] = 0x50, memory[i + 3] = level0 ? 0xD0 : 0x20;
+    }
+    std::vector<u8> level0, level1;
+    REQUIRE(texture::DecodeToRgba8(memory.data(), kLevel0, 16, 16, texture::Format::RGBA8, level0));
+    REQUIRE(texture::DecodeToRgba8(memory.data() + kLevel0, kLevel1, 8, 8, texture::Format::RGBA8, level1));
+    REQUIRE(level0[0] != level1[0]);
+    for (const bool mipmaps : {true, false}) {
+        native::SetMipmaps(mipmaps);
+        Sim sim;
+        sim.Write(kTextureBase, memory);
+        sim.Write(kVertexBase, Triangle());
+        TextureRegs regs;
+        regs.lod = (1u << 16) | (1u << 24);  // max_level 1, min_level 1
+        CmdList list;
+        DrawRegisters(list, regs);
+        list.Write(0x82, 16 | (16u << 16));  // a 16x16 texture
+        VertexProgram(list, {0.5f, 0.5f});
+        sim.Submit(list);
+        const std::vector<u8>& want = mipmaps ? level1 : level0;
+        std::string why;
+        CHECK_MESSAGE(Uniform(sim.ColorBuffer(), {want[0], want[1], want[2], want[3]}, &why), (mipmaps ? "on: " : "off: ") << why);
+        CHECK(sim.Counter("texture_levels_missing") == (mipmaps ? 0 : 1));
+        CHECK(sim.Counter("texture_uploads") == (mipmaps ? 2 : 1));  // (level 0, and level 1 with mipmaps)
+    }
+    native::SetMipmaps(true);
+}
+
 TEST_CASE("native/a_unit_0_type_the_pica_does_not_define_binds_its_texture_as_Texture2D") {
     if (!test::RequireBackend()) return;
     Sim sim;

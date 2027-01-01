@@ -12,6 +12,8 @@ m() { cygpath -m "$1"; }
 D="$B/MH4U"
 mkdir -p "$D"
 cp "$B/bin/MH4U.exe" "$D/"
+# (1.2: the in-app update's helper, pc/update_helper.c: it puts a new version's files in once MH4U.exe has closed)
+cp "$B/bin/MH4U-updater.exe" "$D/"
 cp "$SDL3/bin/SDL3.dll" "$D/"
 # (the app's own cheats, faster eating and drinking: the Android app's asset, read beside MH4U.exe)
 mkdir -p "$D/cheats" && cp "$ROOT/android/app/src/main/assets/cheats/comer_rapido.txt" "$D/cheats/"
@@ -46,14 +48,14 @@ MW="$TC/x86_64-w64-mingw32/share/mingw32"
 { echo "MH4U for PC: what is in this folder, and where each license is."
   echo; echo "MH4U.exe: the program, under the project's license (MH4U-GPL-3.0.txt) with its additional terms (MH4U-ADDITIONAL-TERMS.txt). THIRD_PARTY_NOTICES.txt lists the third-party code in it, each with its license file here (SDL3.txt, DearImGui.txt, glslang.txt, plume.txt, volk.txt, VulkanMemoryAllocator.txt, Vulkan-Headers.txt, fmt.txt, xxHash.txt, CityHash.txt, inih.txt, LodePNG.txt, bc7enc.txt, FSR1.txt, BasisUniversal.txt, Zstandard.txt, ENet.txt, libsecp256k1.txt, HIDAPI.txt, Fonts.txt, SystemArchives.txt, MHGURecomp-MIT.txt), and llvm-mingw's runtime (LLVM.txt, MinGW-w64.txt)."
   echo; echo "SDL3.dll: SDL 3.4.18 (SDL3.txt)."
-  echo; echo "zigcc.exe, builder_tools.zip and code_library_id.txt: the project's own files, under its license (builder_tools.zip: the tools that make the game code). cheats: the project's own optional cheats, off."
+  echo; echo "MH4U-updater.exe, zigcc.exe, builder_tools.zip and code_library_id.txt: the project's own files, under its license (builder_tools.zip: the tools that make the game code; MH4U-updater.exe: the in-app update's helper, which puts a new version's files in once MH4U.exe has closed). cheats: the project's own optional cheats, off."
   echo; echo "Nothing of the game is included: each player makes the game code library, mh4u_code_native.dll, from their own copy of the game. To make it, the program downloads Python and Zig the first time (Builder-tools.txt). The Vulkan loader and the OpenGL driver are the graphics card's."
   echo; echo "Monster Hunter is a trademark of the Great C. This project is not affiliated with, endorsed by or sponsored by the Great C or the Great N (MH4U-LEGAL.txt)."
   echo; echo "----------------------------------------"
   echo; echo "MH4U para PC: qué hay en esta carpeta y dónde está cada licencia."
   echo; echo "MH4U.exe: el programa, con la licencia del proyecto (MH4U-GPL-3.0.txt) y sus términos adicionales (MH4U-ADDITIONAL-TERMS.txt). THIRD_PARTY_NOTICES.txt lista el código de terceros que lleva dentro, cada uno con su archivo de licencia aquí, y el runtime de llvm-mingw (LLVM.txt, MinGW-w64.txt)."
   echo; echo "SDL3.dll: SDL 3.4.18 (SDL3.txt)."
-  echo; echo "zigcc.exe, builder_tools.zip y code_library_id.txt: archivos propios del proyecto, con su licencia (builder_tools.zip: las herramientas que crean el código del juego). cheats: los trucos opcionales del proyecto, apagados."
+  echo; echo "MH4U-updater.exe, zigcc.exe, builder_tools.zip y code_library_id.txt: archivos propios del proyecto, con su licencia (builder_tools.zip: las herramientas que crean el código del juego; MH4U-updater.exe: el ayudante de la actualización desde el juego, que pone los archivos de una versión nueva cuando MH4U.exe se cerró). cheats: los trucos opcionales del proyecto, apagados."
   echo; echo "No incluye nada del juego: cada jugador arma la librería de código del juego, mh4u_code_native.dll, con su propia copia del juego. Para crearla, el programa descarga Python y Zig la primera vez (Builder-tools.txt). El cargador de Vulkan y el controlador de OpenGL son los de la tarjeta gráfica."
   echo; echo "Monster Hunter es una marca de la Gran C. Este proyecto no está afiliado, respaldado ni patrocinado por la Gran C ni la Gran N (MH4U-LEGAL.txt)."
 } > "$L/Windows.txt"
@@ -74,13 +76,13 @@ if [ "${PACK:-0}" = 1 ]; then
   [ -n "$VERSION" ] || { echo "zip: no MH4U_APP_VERSION in app_version.h"; exit 1; }
   Z="MH4U-PC-$VERSION.zip"
   rm -f "$B/$Z" "$B/$Z.sha256"
-  (cd "$B" && "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$Z" MH4U/MH4U.exe MH4U/SDL3.dll MH4U/zigcc.exe \
+  (cd "$B" && "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$Z" MH4U/MH4U.exe MH4U/MH4U-updater.exe MH4U/SDL3.dll MH4U/zigcc.exe \
      MH4U/builder_tools.zip MH4U/code_library_id.txt MH4U/README.txt MH4U/cheats MH4U/licenses) || { echo "zip: failed"; exit 1; }
   # (what went in: only those, nothing of a game or of a run)
   "$PY" - "$(m "$B/$Z")" <<'PY' || exit 1
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
-allowed = ("MH4U/MH4U.exe", "MH4U/SDL3.dll", "MH4U/zigcc.exe", "MH4U/builder_tools.zip", "MH4U/code_library_id.txt",
+allowed = ("MH4U/MH4U.exe", "MH4U/MH4U-updater.exe", "MH4U/SDL3.dll", "MH4U/zigcc.exe", "MH4U/builder_tools.zip", "MH4U/code_library_id.txt",
            "MH4U/README.txt", "MH4U/cheats/", "MH4U/licenses/")
 bad = [n for n in names if not n.startswith(allowed) or n.lower().endswith((".cci", ".3ds", ".cia", ".cxi", ".dll.id", ".id", ".ini", ".log"))
        or ("mh4u_code_native" in n.lower())]

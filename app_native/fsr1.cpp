@@ -1,4 +1,4 @@
-// FSR 1 for the top screen (fsr1.h).
+// FSR 1 and SGSR 1 for the top screen (fsr1.h).
 #include "fsr1.h"
 
 #include <GLES3/gl3.h>
@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
+#include <string>
 
 #include "shared_screens.h"
 
@@ -138,6 +140,83 @@ void main() {
     o = vec4((lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpl, 1.0);
 }
 )";
+// Snapdragon Game Super Resolution 1 (SGSR 1, v11: the suggestion "Add Snapdragon GSR 1 & 2 as an upscaler"):
+// github.com/SnapdragonGameStudios/snapdragon-gsr, sgsr/v1/include/glsl/sgsr1_shader_mobile.frag (BSD-3-Clause, Qualcomm
+// Innovation Center: SGSR1.txt, THIRD_PARTY_NOTICES), its RGBA mode (1: the green as the luma) with its numbers (edge
+// threshold 8/255, the 23/255 clamp), one pass from the upright picture to the size it is shown at. Its four
+// textureGather calls (OpenGL ES 3.1) as texelFetch of the same texels, clamped to the picture's edge: gather(c) is the
+// green of the 2x2 texels round the corner c, in textureGather's order (c.x-1, c.y), (c.x, c.y), (c.x, c.y-1),
+// (c.x-1, c.y-1). u_sharp: its EdgeSharpness (1..2: 1 + the sharpness row).
+constexpr const char* kSgsr = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D t;
+uniform vec4 u_view;   // 1 / the picture's width and height, its width and height
+uniform vec2 u_out;    // 1 / the target's width and height
+uniform float u_sharp;
+out vec4 o;
+ivec2 hi;
+float gr(int x, int y) { return texelFetch(t, clamp(ivec2(x, y), ivec2(0), hi), 0).g; }
+vec4 gather(ivec2 c) { return vec4(gr(c.x - 1, c.y), gr(c.x, c.y), gr(c.x, c.y - 1), gr(c.x - 1, c.y - 1)); }
+float fastLanczos2(float x) {
+    float wA = x - 4.0;
+    float wB = x * wA - wA;
+    wA *= wA;
+    return wB * wA;
+}
+vec2 weightY(float dx, float dy, float c, float std) {
+    float x = ((dx * dx) + (dy * dy)) * 0.55 + clamp(abs(c) * std, 0.0, 1.0);
+    float w = fastLanczos2(x);
+    return vec2(w, w * c);
+}
+void main() {
+    hi = textureSize(t, 0) - 1;
+    vec2 uv = gl_FragCoord.xy * u_out;
+    vec4 color = vec4(texture(t, uv).rgb, 0.0);
+    vec2 imgCoord = uv * u_view.zw + vec2(-0.5, 0.5);
+    vec2 imgCoordPixel = floor(imgCoord);
+    ivec2 c = ivec2(imgCoordPixel);
+    vec2 pl = imgCoord - imgCoordPixel;
+    vec4 left = gather(c);
+    float edgeVote = abs(left.z - left.y) + abs(color.g - left.y) + abs(color.g - left.z);
+    if (edgeVote > 8.0 / 255.0) {
+        c.x += 1;
+        vec4 right = gather(c + ivec2(1, 0));
+        vec4 upDown;
+        upDown.xy = gather(c + ivec2(0, -1)).wz;
+        upDown.zw = gather(c + ivec2(0, 1)).yx;
+        float mean = (left.y + left.z + right.x + right.w) * 0.25;
+        left = left - vec4(mean);
+        right = right - vec4(mean);
+        upDown = upDown - vec4(mean);
+        color.w = color.g - mean;
+        float sum = (((((abs(left.x) + abs(left.y)) + abs(left.z)) + abs(left.w)) +
+                      (((abs(right.x) + abs(right.y)) + abs(right.z)) + abs(right.w))) +
+                     (((abs(upDown.x) + abs(upDown.y)) + abs(upDown.z)) + abs(upDown.w)));
+        float std = 2.181818 / sum;
+        vec2 aWY = weightY(pl.x, pl.y + 1.0, upDown.x, std);
+        aWY += weightY(pl.x - 1.0, pl.y + 1.0, upDown.y, std);
+        aWY += weightY(pl.x - 1.0, pl.y - 2.0, upDown.z, std);
+        aWY += weightY(pl.x, pl.y - 2.0, upDown.w, std);
+        aWY += weightY(pl.x + 1.0, pl.y - 1.0, left.x, std);
+        aWY += weightY(pl.x, pl.y - 1.0, left.y, std);
+        aWY += weightY(pl.x, pl.y, left.z, std);
+        aWY += weightY(pl.x + 1.0, pl.y, left.w, std);
+        aWY += weightY(pl.x - 1.0, pl.y - 1.0, right.x, std);
+        aWY += weightY(pl.x - 2.0, pl.y - 1.0, right.y, std);
+        aWY += weightY(pl.x - 2.0, pl.y, right.z, std);
+        aWY += weightY(pl.x - 1.0, pl.y, right.w, std);
+        float finalY = aWY.y / aWY.x;
+        float maxY = max(max(left.y, left.z), max(right.x, right.w));
+        float minY = min(min(left.y, left.z), min(right.x, right.w));
+        finalY = clamp(u_sharp * finalY, minY, maxY);
+        float deltaY = finalY - color.w;
+        deltaY = clamp(deltaY, -23.0 / 255.0, 23.0 / 255.0);
+        color.rgb = clamp(color.rgb + deltaY, 0.0, 1.0);
+    }
+    o = vec4(color.rgb, 1.0);
+}
+)";
 
 struct Tex {
     SDL_Texture* sdl = nullptr;
@@ -145,13 +224,15 @@ struct Tex {
     int w = 0, h = 0;
 };
 struct State {
-    bool on = false;
+    int mode = UPSCALE_OFF;  // (UPSCALE_FSR1 or UPSCALE_SGSR1: fsr1.h)
     float sharpness = 0.8f;
     int tried = 0;  // 1 the programs are made, -1 they can't be (said once)
-    GLuint easu = 0, rcas = 0, fbo = 0;
+    GLuint easu = 0, rcas = 0, sgsr = 0, fbo = 0;
     GLint easu_con0 = -1, easu_t = -1, rcas_sharp = -1, rcas_t = -1;
+    GLint sgsr_view = -1, sgsr_out = -1, sgsr_sharp = -1, sgsr_t = -1;
     Tex up, mid, out;
     unsigned drawn = 0;
+    bool drawn_sgsr = false;  // (the log's line again when the other one draws)
 } g;
 
 GLuint Compile(GLenum kind, const char* text) {
@@ -203,12 +284,15 @@ bool Setup() {
     }
     g.easu = Link(kEasu);
     g.rcas = Link(kRcas);
-    if (!g.easu || !g.rcas) {
+    g.sgsr = Link(kSgsr);
+    if (!g.easu || !g.rcas || !g.sgsr) {
         std::fprintf(stderr, "[Info] App: FSR 1's shaders could not be made: the top screen is scaled as before\n");
         return false;
     }
     g.easu_con0 = glGetUniformLocation(g.easu, "u_con0"), g.easu_t = glGetUniformLocation(g.easu, "t");
     g.rcas_sharp = glGetUniformLocation(g.rcas, "u_sharp"), g.rcas_t = glGetUniformLocation(g.rcas, "t");
+    g.sgsr_view = glGetUniformLocation(g.sgsr, "u_view"), g.sgsr_out = glGetUniformLocation(g.sgsr, "u_out");
+    g.sgsr_sharp = glGetUniformLocation(g.sgsr, "u_sharp"), g.sgsr_t = glGetUniformLocation(g.sgsr, "t");
     glGenFramebuffers(1, &g.fbo);
     g.tried = 1;
     std::fprintf(stderr, "[Info] App: FSR 1 ready (%s)\n", ver);
@@ -243,21 +327,26 @@ void Pass(GLuint program, GLint sampler, const Tex& src, const Tex& dst) {
 
 }  // namespace
 
-void fsr1_set(bool on, float sharpness) {
-    if (on != g.on) std::fprintf(stderr, "[Info] App: FSR 1 %s\n", on ? "on (the top screen, when it is shown larger than its picture)" : "off");
-    g.on = on;
+void fsr1_set(int mode, float sharpness) {
+    mode = mode == UPSCALE_FSR1 || mode == UPSCALE_SGSR1 ? mode : UPSCALE_OFF;
+    if (mode != g.mode)
+        std::fprintf(stderr, "[Info] App: %s\n", mode == UPSCALE_FSR1    ? "FSR 1 on (the top screen, when it is shown larger than its picture)"
+                                                 : mode == UPSCALE_SGSR1 ? "SGSR 1 on (the top screen, when it is shown larger than its picture)"
+                                                                         : "FSR 1 and SGSR 1 off");
+    g.mode = mode;
     g.sharpness = std::clamp(sharpness, 0.0f, 1.0f);
 }
 
 bool fsr1_draw(SDL_Renderer* renderer, SharedScreenView& view, const SDL_FRect& dst, int win_w, int win_h) {
-    if (!g.on || g.tried < 0 || (view.texture == nullptr && !view.target)) return false;
+    if (g.mode == UPSCALE_OFF || g.tried < 0 || (view.texture == nullptr && !view.target)) return false;
+    const bool sgsr = g.mode == UPSCALE_SGSR1;
     const int pw = view.width, ph = view.height;
     const int dw = static_cast<int>(std::lround(dst.w)), dh = static_cast<int>(std::lround(dst.h));
     // (only scaled up: shown at its size or smaller, or a size no GPU target takes, it is drawn as before)
     if (pw <= 0 || ph <= 0 || (dw <= pw && dh <= ph) || dw > 8192 || dh > 8192) return false;
     SDL_FlushRenderer(renderer);
     if (!Setup()) return false;
-    if (!Sized(renderer, g.up, pw, ph) || !Sized(renderer, g.mid, dw, dh) || !Sized(renderer, g.out, dw, dh)) {
+    if (!Sized(renderer, g.up, pw, ph) || (!sgsr && !Sized(renderer, g.mid, dw, dh)) || !Sized(renderer, g.out, dw, dh)) {
         std::fprintf(stderr, "[Warning] App: FSR 1's pictures (%dx%d to %dx%d) could not be made: scaled as before\n", pw, ph, dw, dh);
         Free(g.up), Free(g.mid), Free(g.out);
         g.tried = -1;
@@ -283,14 +372,22 @@ bool fsr1_draw(SDL_Renderer* renderer, SharedScreenView& view, const SDL_FRect& 
     glDisable(GL_BLEND), glDisable(GL_SCISSOR_TEST);
     for (int i = 0; i < 3; ++i) glDisableVertexAttribArray(i);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    // 1. EASU: the picture scaled up to the size it is shown at; 2. RCAS: that sharpened
-    glUseProgram(g.easu);
-    glUniform4f(g.easu_con0, static_cast<float>(pw) / dw, static_cast<float>(ph) / dh, 0.5f * pw / dw - 0.5f,
-                0.5f * ph / dh - 0.5f);
-    Pass(g.easu, g.easu_t, g.up, g.mid);
-    glUseProgram(g.rcas);
-    glUniform1f(g.rcas_sharp, std::exp2(-(2.0f - 2.0f * g.sharpness)));
-    Pass(g.rcas, g.rcas_t, g.mid, g.out);
+    if (sgsr) {  // SGSR 1: one pass, the picture scaled up to the size it is shown at, its edges sharpened
+        glUseProgram(g.sgsr);
+        glUniform4f(g.sgsr_view, 1.0f / pw, 1.0f / ph, static_cast<float>(pw), static_cast<float>(ph));
+        glUniform2f(g.sgsr_out, 1.0f / dw, 1.0f / dh);
+        glUniform1f(g.sgsr_sharp, 1.0f + g.sharpness);
+        Pass(g.sgsr, g.sgsr_t, g.up, g.out);
+    } else {
+        // 1. EASU: the picture scaled up to the size it is shown at; 2. RCAS: that sharpened
+        glUseProgram(g.easu);
+        glUniform4f(g.easu_con0, static_cast<float>(pw) / dw, static_cast<float>(ph) / dh, 0.5f * pw / dw - 0.5f,
+                    0.5f * ph / dh - 0.5f);
+        Pass(g.easu, g.easu_t, g.up, g.mid);
+        glUseProgram(g.rcas);
+        glUniform1f(g.rcas_sharp, std::exp2(-(2.0f - 2.0f * g.sharpness)));
+        Pass(g.rcas, g.rcas_t, g.mid, g.out);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex0);
     glActiveTexture(active);
@@ -308,12 +405,21 @@ bool fsr1_draw(SDL_Renderer* renderer, SharedScreenView& view, const SDL_FRect& 
     shown.source = SDL_FRect{0, 0, static_cast<float>(dw), static_cast<float>(dh)};
     shown.width = dw, shown.height = dh;
     shared_screens_draw(shown, dst, win_w, win_h);
-    if (g.drawn++ == 0) std::fprintf(stderr, "[Info] App: FSR 1: the top screen %dx%d shown at %dx%d\n", pw, ph, dw, dh);
+    if (g.drawn++ == 0 || sgsr != g.drawn_sgsr)
+        std::fprintf(stderr, "[Info] App: %s: the top screen %dx%d shown at %dx%d\n", sgsr ? "SGSR 1" : "FSR 1", pw, ph, dw, dh);
+    g.drawn_sgsr = sgsr;
     return true;
 }
 
 void fsr1_reset() {
     g.up = g.mid = g.out = Tex{};  // (the textures went with the context: SDL makes its own again)
-    g.easu = g.rcas = g.fbo = 0;
+    g.easu = g.rcas = g.sgsr = g.fbo = 0;
     g.tried = 0;
+}
+
+int fsr1_mode_of(const char* text) {
+    if (text == nullptr) return UPSCALE_OFF;
+    std::string t(text);
+    for (char& ch : t) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return t == "fsr1" ? UPSCALE_FSR1 : t == "sgsr" ? UPSCALE_SGSR1 : UPSCALE_OFF;
 }

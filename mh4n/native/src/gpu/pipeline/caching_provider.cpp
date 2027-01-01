@@ -126,14 +126,47 @@ u32 Get32(const u8* p) {
 u64 Get64(const u8* p) { return Get32(p) | (static_cast<u64>(Get32(p + 4)) << 32); }
 
 // The driver's file is named after the device the empty cache's header names (VkPipelineCacheHeaderVersionOne: the
-// header's size and version, vendorID, deviceID, pipelineCacheUUID), so two devices of one machine keep a file each.
-std::string DriverFileName(const std::vector<u8>& empty_cache) {
+// header's size and version, vendorID, deviceID, pipelineCacheUUID), so two devices of one machine keep a file each, and
+// after the driver that made it: a stamp of the whole UUID, the driver's version, id, name and build text. (fix1208:
+// players back on the system's driver after one of their own got the error screen until they deleted
+// cache/pipelines/driver-*.bin by hand, Discord 1579950869414420501. A blob whose header matches the device can come
+// from another build of the driver, and a driver may fail on it rather than refuse it; 1.0.2.6 named the file by the
+// UUID's first half alone.) A file of this device named otherwise, another driver's or 1.0.2.6's, is deleted at start.
+std::string DriverFilePrefix(const std::vector<u8>& empty_cache) {
+    return fmt::format("driver-{:04x}-{:04x}-", Get32(empty_cache.data() + 8), Get32(empty_cache.data() + 12));
+}
+std::string DriverFileName(const std::vector<u8>& empty_cache, const rhi::Capabilities& caps) {
     if (empty_cache.size() < 32) {
         return "driver.bin";
     }
-    std::string uuid;
-    for (u32 i = 16; i < 24; ++i) uuid += fmt::format("{:02x}", empty_cache[i]);
-    return fmt::format("driver-{:04x}-{:04x}-{}.bin", Get32(empty_cache.data() + 8), Get32(empty_cache.data() + 12), uuid);
+    u64 h = 0xcbf29ce484222325ull;  // (FNV-1a, 64 bits)
+    const auto mix = [&h](const void* data, size_t size) {
+        const u8* p = static_cast<const u8*>(data);
+        for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    };
+    const u32 numbers[3] = {caps.driver_version, caps.driver_id, caps.api_version};
+    mix(empty_cache.data() + 8, 24);  // (vendorID, deviceID, the whole pipelineCacheUUID)
+    mix(numbers, sizeof numbers);
+    mix(caps.driver_name.data(), caps.driver_name.size());
+    mix("|", 1);
+    mix(caps.driver_info.data(), caps.driver_info.size());
+    return fmt::format("{}{:016x}.bin", DriverFilePrefix(empty_cache), h);
+}
+// The files of this device that another driver made (named with the same prefix, not this name): deleted, their count out.
+int DeleteOtherDriverFiles(const std::filesystem::path& dir, const std::vector<u8>& empty_cache, const std::string& name) {
+    if (empty_cache.size() < 32) return 0;
+    const std::string prefix = DriverFilePrefix(empty_cache);
+    int n = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string file = utf8::PathToUtf8(it->path().filename());
+        if (file.size() > prefix.size() + 4 && file.compare(0, prefix.size(), prefix) == 0 && file != name &&
+            file.compare(file.size() - 4, 4, ".bin") == 0) {
+            std::error_code rm;
+            if (std::filesystem::remove(it->path(), rm)) ++n;
+        }
+    }
+    return n;
 }
 
 // ---- the SPIR-V store ------------------------------------------------------------------------------------------------
@@ -982,13 +1015,18 @@ void CachingProvider::Load() {
     // The driver's blob, before any pipeline is made.
     std::string driver = "off";
     if (options_.driver_cache && host_.backend != nullptr) {
-        driver_path_ = dir / DriverFileName(host_.backend->SavePipelineCache());
+        const std::vector<u8> empty_cache = host_.backend->SavePipelineCache();
+        const std::string name = DriverFileName(empty_cache, host_.backend->Caps());
+        driver_path_ = dir / name;
+        const int others = DeleteOtherDriverFiles(dir, empty_cache, name);
         if (std::optional<std::vector<u8>> blob = ReadBytes(driver_path_)) {
             stats_.driver_blob_loaded = host_.backend->LoadPipelineCache(*blob);
             driver = fmt::format("{} KiB {}", blob->size() / 1024, stats_.driver_blob_loaded ? "loaded" : "refused");
         } else {
             driver = "none";
         }
+        driver += fmt::format(" ({})", name);
+        if (others > 0) driver += fmt::format(", {} of another driver deleted", others);
     }
 
     // The SPIR-V.

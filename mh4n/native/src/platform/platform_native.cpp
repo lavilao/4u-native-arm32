@@ -11,7 +11,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -21,6 +24,8 @@
 #include "hooks.h"
 #include "mh4n/clock.h"
 #include "mh4n/cpu.h"
+#include "mh4n/kernel.h"
+#include "mh4n/local_wireless.h"
 #include "mh4n/log.h"
 #include "mh4n/options.h"
 #include "mh4n/registry.h"
@@ -114,9 +119,23 @@ std::map<Runtime*, NativePlatform*>& Registry() {
 
 }  // namespace
 
+ShortPathFunction ShortPathFunctionFor(unsigned ansi_code_page) {
+#if defined(_WIN32)
+    // A program whose manifest makes UTF-8 its ANSI code page (MH4U.exe's activeCodePage) opens a UTF-8
+    // std::string path as it is: nothing to shorten, and a volume without 8.3 names keeps its mh4u.ini.
+    if (ansi_code_page == CP_UTF8) {
+        return {};
+    }
+    return WindowsShortPath;
+#else
+    (void)ansi_code_page;
+    return {};
+#endif
+}
+
 ShortPathFunction HostShortPathFunction() {
 #if defined(_WIN32)
-    return WindowsShortPath;
+    return ShortPathFunctionFor(GetACP());
 #else
     return {};
 #endif
@@ -224,6 +243,7 @@ NativePlatform::~NativePlatform() {
     // The hooks keep the pointer they were given: back to their null platform.
     Port::Hooks::SetPlatform(nullptr);
     if (netsync_listener_ != 0) rooms::Default().RemoveWifiListener(netsync_listener_);  // (it calls into this object)
+    if (host_message_listener_ != 0) rooms::Default().RemoveWifiListener(host_message_listener_);
 }
 
 void NativePlatform::Log(Port::LogLevel level, const std::string& message) {
@@ -306,14 +326,8 @@ std::string NativePlatform::GetOption(const std::string& key) {
 // Install writes for the same options (the port's netsync.cpp), and one more when it is on.
 void NativePlatform::InstallNetSync(Port::NetSyncMode mode, double slack_ms, std::vector<std::string>& log) {
     netsync_.Configure(mode, slack_ms);
-    if (mode == Port::NetSyncMode::Off) {
-        if (netsync_listener_ != 0) {
-            rooms::Default().RemoveWifiListener(netsync_listener_);
-            netsync_listener_ = 0;
-        }
-        log.push_back("net sync off");
-        return;
-    }
+    // (off too: the reports carry the end of the wait's votes, and the peers who have not voted are waited for there;
+    // off only means this console waits for no console that stalls)
     if (netsync_listener_ == 0) {
         netsync_listener_ = rooms::Default().AddWifiListener([this](const rooms::WifiPacket& packet) {
             if (static_cast<std::uint8_t>(packet.type) == netsync::kPacketType) {
@@ -324,6 +338,10 @@ void NativePlatform::InstallNetSync(Port::NetSyncMode mode, double slack_ms, std
                 netsync_.OnData(packet.transmitter, packet.destination);
             }
         });
+    }
+    if (mode == Port::NetSyncMode::Off) {
+        log.push_back("net sync off");
+        return;
     }
     log.push_back(mode == Port::NetSyncMode::All ? "net sync with every port console in the room"
                                                  : "net sync on: a port console that stalls is waited for");
@@ -343,7 +361,12 @@ void NativePlatform::NetSyncSend(double now_s, const netsync::MacAddress& waitin
     packet.type = static_cast<rooms::WifiPacket::Type>(netsync::kPacketType);
     packet.destination = rooms::kBroadcastMac;
     packet.channel = 0;
-    packet.data = netsync::Encode(netsync_run_ms_, waiting_for, EndSkipVote() ? netsync::kFlagEndSkip : 0);
+    bool vote = false;
+    {
+        std::lock_guard lock(mutex_);
+        vote = end_skip_vote_ || now_s < end_skip_until_s_;  // (a vote withdrawn is still told kVoteLingerS)
+    }
+    packet.data = netsync::Encode(netsync_run_ms_, waiting_for, vote ? netsync::kFlagEndSkip : 0);
     rooms::Default().SendWifi(std::move(packet));
 }
 
@@ -352,7 +375,7 @@ void NativePlatform::NetSyncFrame() {
     const double step_ms = netsync_last_frame_s_ < 0.0 ? 0.0 : (now_s - netsync_last_frame_s_) * 1000.0;
     netsync_last_frame_s_ = now_s;
     netsync_run_ms_ += std::clamp(step_ms, 0.0, netsync::kStepCapMs);
-    if (netsync_.Mode() == Port::NetSyncMode::Off) return;
+    // (off: the reports and the peers still, for the end of the wait's votes; Compute never asks to wait then)
     const std::optional<rooms::MacAddress> self = rooms::Default().RoomMac();
     if (!self) {
         netsync_.Clear();
@@ -390,13 +413,108 @@ void NativePlatform::NetSyncFrame() {
 
 void NativePlatform::VoteEndSkip(bool vote) {
     std::lock_guard lock(mutex_);
+    if (end_skip_vote_ != vote) {
+        MH4N_LOG(Info, kLog, "net sync: {} to end the wait after the quest", vote ? "asking" : "no longer asking");
+        if (!vote) end_skip_until_s_ = HostSeconds() + netsync::kVoteLingerS;
+    }
     end_skip_vote_ = vote;
 }
 
 bool NativePlatform::EndSkipAgreed() {
-    // No room, no peers: this console's say-so is everyone's (the hooks ask only after their own
-    // vote; with peers they would wait for the others).
+    // No room: this console's say-so is everyone's (the hooks ask only after their own vote). In a room: once every port
+    // console this one plays with has asked too (their reports' flags; NetSyncFrame keeps the peers in every mode), as
+    // the Azahar build's EndSkipAgreed. A console that has not voted is named in the log, once each time the list changes.
+    if (!rooms::Default().RoomMac()) return true;
+    const std::vector<netsync::MacAddress> pending = netsync_.PendingEndSkip();
+    std::string names;
+    for (const netsync::MacAddress& mac : pending) names += (names.empty() ? "" : ", ") + netsync::MacText(mac);
+    bool vote = false;
+    {
+        std::lock_guard lock(mutex_);
+        vote = end_skip_vote_;
+        if (vote && names != end_skip_pending_logged_) {
+            end_skip_pending_logged_ = names;
+            if (!names.empty()) {
+                MH4N_LOG(Info, kLog, "net sync: the end of the wait waits for {} console(s) to ask too: {}", pending.size(),
+                         names);
+            } else {
+                MH4N_LOG(Info, kLog, "net sync: every console in the session asks to end the wait");
+            }
+        }
+        if (!vote) end_skip_pending_logged_ = "-";
+    }
+    return vote && pending.empty();
+}
+
+// The host's port messages (port/src/online.cpp: the hall's host tells its guests the monster health to use). A room
+// passes Wi-Fi packets on without looking at them, and nwm::UDS (and Azahar's local wireless) leaves this type alone, as
+// it does the net sync's 0x4d.
+namespace {
+constexpr auto kHostMessageType = static_cast<rooms::WifiPacket::Type>(0x4e);
+constexpr std::size_t kHostMessageMax = 1024;
+}  // namespace
+
+int NativePlatform::LocalWirelessRole() {
+    switch (local_wireless::Current().role) {
+    case local_wireless::Role::Host:
+        return 1;
+    case local_wireless::Role::Client:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+void NativePlatform::SendHostMessage(const std::vector<std::uint8_t>& data) {
+    if (data.empty() || data.size() > kHostMessageMax || !rooms::Default().RoomMac()) return;
+    rooms::WifiPacket packet;
+    packet.type = kHostMessageType;
+    packet.channel = 0;
+    packet.destination = rooms::kBroadcastMac;
+    packet.data = data;
+    rooms::Default().SendWifi(std::move(packet));
+}
+
+void NativePlatform::ListenForPortMessages() {
+    // (the listener from the first call on: the guest's thread is the only caller, and the room calls it on its own)
+    if (host_message_listener_ != 0) return;
+    host_message_listener_ = rooms::Default().AddWifiListener([this](const rooms::WifiPacket& packet) {
+        if (packet.type != kHostMessageType || packet.data.size() < 4 || packet.data.size() > kHostMessageMax) return;
+        std::uint32_t magic = 0;
+        std::memcpy(&magic, packet.data.data(), 4);
+        std::lock_guard lock(host_message_mutex_);
+        const auto key = std::make_pair(packet.transmitter, magic);
+        if (host_messages_.size() > 64 && !host_messages_.count(key)) host_messages_.clear();
+        host_messages_[key] = {packet.data, false};
+        if (port_messages_.size() >= 256) port_messages_.pop_front();
+        port_messages_.emplace_back(packet.transmitter, packet.data);
+    });
+}
+
+bool NativePlatform::TakeHostMessage(std::vector<std::uint8_t>* data, std::uint32_t magic) {
+    ListenForPortMessages();
+    const local_wireless::Snapshot lw = local_wireless::Current();
+    if (lw.role != local_wireless::Role::Client) return false;
+    std::lock_guard lock(host_message_mutex_);
+    const auto it = host_messages_.find(std::make_pair(lw.host_mac, magic));
+    if (it == host_messages_.end() || it->second.taken) return false;
+    it->second.taken = true;
+    if (data != nullptr) *data = it->second.data;
     return true;
+}
+
+void NativePlatform::TakePortMessages(
+    std::vector<std::pair<std::array<std::uint8_t, 6>, std::vector<std::uint8_t>>>* out) {
+    ListenForPortMessages();
+    out->clear();
+    std::lock_guard lock(host_message_mutex_);
+    out->assign(port_messages_.begin(), port_messages_.end());
+    port_messages_.clear();
+}
+
+std::array<std::uint8_t, 6> NativePlatform::LocalWirelessHost() {
+    const local_wireless::Snapshot lw = local_wireless::Current();
+    return lw.role == local_wireless::Role::None ? std::array<std::uint8_t, 6>{} : lw.host_mac;
 }
 
 bool NativePlatform::DlcInstalled() {
@@ -411,6 +529,21 @@ std::string NativePlatform::BackUpSave(const std::string& what, std::string* err
         return {};
     }
     return fs::BackUpGameSave(*fs::GetFsState(manager->Context()), what, error);
+}
+
+bool NativePlatform::Deterministic() {
+    return runtime_.GetOptions().Has("--deterministic");
+}
+
+bool NativePlatform::GuestThreadId(std::uint32_t handle, std::uint32_t* id) {
+    // as kernel/svc.cpp's GetThreadId: the calling thread for the current-thread handle, else the process's table
+    Kernel& kernel = runtime_.GetKernel();
+    const Object* object = handle == kHandleCurrentThread
+                               ? static_cast<const Object*>(kernel.CurrentThread())
+                               : kernel.CurrentProcess()->handle_table.PeekGeneric(handle);
+    if (object == nullptr || object->GetHandleType() != Thread::kHandleType) return false;
+    *id = static_cast<const Thread*>(object)->thread_id;
+    return true;
 }
 
 std::uint32_t NativePlatform::TopScreenRows() const {
@@ -599,6 +732,45 @@ bool InstallOptionChanges(Runtime& runtime) {
             return Port::Hooks::SetOption(key, value);
         });
     }
+    // MH4N_SET_LIVE=<file> (research: a session driven by hand): each "key=value" line appended to the file while the
+    // game runs is a --set change at the next game frame that looks (every 15 frames)
+    if (const char* live = std::getenv("MH4N_SET_LIVE"); live != nullptr && *live != 0) {
+        auto read = std::make_shared<long>(0);
+        const std::string path = live;
+        runtime.OnFrame([read, path](u32 frame, u64) {
+            if (frame % 15 != 0) return;
+            std::FILE* f = std::fopen(path.c_str(), "rb");
+            if (f == nullptr) return;
+            std::fseek(f, 0, SEEK_END);
+            const long size = std::ftell(f);
+            std::string text;
+            if (size > *read) {
+                text.resize(static_cast<size_t>(size - *read));
+                std::fseek(f, *read, SEEK_SET);
+                text.resize(std::fread(text.data(), 1, text.size(), f));
+            }
+            std::fclose(f);
+            const size_t end = text.rfind('\n');
+            if (end == std::string::npos) return;
+            *read += static_cast<long>(end + 1);
+            size_t start = 0;
+            while (start <= end) {
+                const size_t stop = text.find('\n', start);
+                std::string line = text.substr(start, stop - start);
+                start = stop + 1;
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+                const size_t eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                if (line.compare(0, eq, "room_chat") == 0) {  // (tests: a chat line to the room, as the app's chat)
+                    const bool sent = rooms::Default().SendChat(line.substr(eq + 1));
+                    MH4N_LOG(Info, kLog, "live set room_chat at frame {}: {}", frame, sent ? "sent" : "not in a room");
+                    continue;
+                }
+                const bool ok = Port::Hooks::SetOption(line.substr(0, eq), line.substr(eq + 1));
+                MH4N_LOG(Info, kLog, "live set {} at frame {}{}", line, frame, ok ? "" : ": not an option that changes live");
+            }
+        });
+    }
 #else
     if (options.Has("--set")) {
         const std::string message = "--set needs port/src/schedule.cpp, which is not around native/";
@@ -645,9 +817,15 @@ void StartedStep(Runtime& runtime) {
                      "addresses: taken from the port's copy of the {} map (config/shifts):{}", from_map.size(),
                      library->GameVersion(), list);
         }
-        for (const u32 address : missing) {
-            MH4N_LOG(Warning, kLog, "the code library has no address for the port's 0x{:08X} (config/port_addresses.txt): "
-                     "USA v1.3.0's is used", address);
+        // (fix1208) one line, not one per address, as the MH3U and MHXX ports' runtimes (their libraries have none of
+        // MH4U's: 75 lines a session there); the port's code reads none of those unknown ones (GameAddr::Known)
+        if (!missing.empty()) {
+            std::string list;
+            for (size_t i = 0; i < missing.size() && i < 8; ++i) list += fmt::format(" 0x{:08X}", missing[i]);
+            if (missing.size() > 8) list += fmt::format(" (+{} more)", missing.size() - 8);
+            MH4N_LOG(Warning, kLog, "the code library has no address for {} of the port's addresses "
+                     "(config/port_addresses.txt; each keeps its MH4U USA v1.3.0 value, GameAddr::Known false):{}",
+                     missing.size(), list);
         }
         InstallHooks(library->Info());
     }

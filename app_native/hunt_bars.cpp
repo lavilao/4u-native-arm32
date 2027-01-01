@@ -1,5 +1,6 @@
 // Monster health bars over the top screen (hunt_bars.h).
 #include "hunt_bars.h"
+#include "app_palette.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +8,7 @@
 #include <cstdio>
 
 #include "imgui.h"
+#include "perfstats.h"               // (perfstats_rect: the FPS counter's plate, which the bars keep clear of)
 #include "platform/monster_names.h"  // (the names: mh4n reads them from the game's RomFS, 1.0.1.1)
 #include "settings_panel.h"
 #include "ui.h"
@@ -26,10 +28,11 @@ constexpr float kNumbers = 4.4f;   // the room they take at the plate's right en
 constexpr float kName = .45f;      // the most of the room left of the numbers a name takes (the groove keeps the rest)
 // the app's HUD (touch.cpp, perfstats.cpp): the plate, its rules, the ink of the numbers; the health in the FPS
 // counter's green, gold and red (lighter than the rules', to read on the plate)
-constexpr ImU32 kWine = IM_COL32(50, 25, 24, 255), kRule = IM_COL32(176, 34, 30, 255), kMoss = IM_COL32(80, 142, 54, 255),
-                kDeep = IM_COL32(28, 20, 15, 255), kInk = IM_COL32(244, 232, 200, 255),
-                kGood = IM_COL32(132, 204, 96, 255), kGold = IM_COL32(222, 186, 96, 255),
-                kBad = IM_COL32(236, 84, 64, 255);
+// (the MH4U's dusk violet, app_palette.h, by the old names: kWine the plate, kRule and kMoss its two rules)
+constexpr ImU32 kWine = pal::PANEL, kRule = pal::RULE_OUT, kMoss = pal::RULE_IN,
+                kDeep = pal::PLATE, kInk = pal::INK,
+                kGood = pal::GOOD, kGold = pal::GOLD,
+                kBad = pal::BAD;
 float g_rect[4];              // (hunt_bars_rect: the block as last drawn)
 bool g_rect_set = false;      // (once drawn)
 std::uint64_t g_rect_ns = 0;  // (when: SDL ticks)
@@ -136,8 +139,12 @@ std::string hunt_bars_fit_name(ImFont* font, float size, const std::string& name
 
 void hunt_bars_drag(const SDL_FRect& top, const float block[4], float dx, float dy, float* px, float* py) {
     if (top.w <= 0 || top.h <= 0) return;
-    const float right = std::clamp(block[2] + dx, top.x + (block[2] - block[0]), top.x + top.w);
-    const float y = std::clamp(block[1] + dy, top.y, std::max(top.y, top.y + top.h - (block[3] - block[1])));
+    // (fix1208) from their own place once they have one, as the FPS counter: the place they were last drawn at lags a
+    // drag, and each move of the drag between two frames was lost: they followed the finger or the mouse slowly, and
+    // hardly went down (a player of the MHGU port's PC)
+    const float r0 = *px >= 0 && *py >= 0 ? top.x + *px * top.w : block[2], y0 = *px >= 0 && *py >= 0 ? top.y + *py * top.h : block[1];
+    const float right = std::clamp(r0 + dx, top.x + (block[2] - block[0]), top.x + top.w);
+    const float y = std::clamp(y0 + dy, top.y, std::max(top.y, top.y + top.h - (block[3] - block[1])));
     *px = (right - top.x) / top.w, *py = (y - top.y) / top.h;
 }
 
@@ -175,8 +182,18 @@ void hunt_bars_draw(const SDL_FRect& top) {
     if (!touch_bars_place(&px, &py, &k)) px = py = -1;
     const HuntBarsRoom room = hunt_bars_room(top, game, k);
     ImFont* font = ImGui::GetFont();
-    const std::vector<HuntBarDrawn> bars =
+    std::vector<HuntBarDrawn> bars =
         hunt_bars_layout(top, healths, room.left, room.under, room.below, k, px, py, &names, font);
+    // (their own place: clear of the FPS counter's plate, under it where they meet - on a 20:9 phone the counter at the
+    // top lay over them, beside the hunter's bars; the plate as last drawn, perfstats.h)
+    float plate[4];
+    if ((px < 0 || py < 0) && !bars.empty() && perfstats_rect(plate)) {
+        const SDL_FRect& a = bars.front().frame;
+        const float x1 = a.x + a.w, y1 = bars.back().frame.y + bars.back().frame.h;
+        if (a.x < plate[2] && x1 > plate[0] && a.y < plate[3] && y1 > plate[1])
+            bars = hunt_bars_layout(top, healths, room.left, room.under, std::max(room.below, plate[3] + kMargin * top.h), k, px,
+                                    py, &names, font);
+    }
     if (bars.empty()) return;
     g_rect[0] = bars.front().frame.x, g_rect[1] = bars.front().frame.y;  // (the block, for the layout editor)
     g_rect[2] = bars.back().frame.x + bars.back().frame.w, g_rect[3] = bars.back().frame.y + bars.back().frame.h;

@@ -129,8 +129,22 @@ void WF(RCtx* ctx, u32 a, float f) {
     wr32(ctx, a, v);
 }
 
-/// A game function, called from the hook's context (as hooks.cpp's CallGame).
+// (1.1) The code library's functions (Check, at Install): a game function is called only when it is one of them. A USA
+// library with no address table took FN_ROOM_MORE's USA v1.3.0 address as its own, and when it wasn't a function of that
+// library's code the call ran what was there (interpreted) and stopped the game with a bad memory access in a hunt
+// (4u-native #114 #115: "interpreting 005DEB68 (arm), which is not recompiled code", 1.0.2.5)
+const RFuncEntry* g_functions = nullptr;
+u32 g_function_count = 0;
+bool LibraryHas(u32 address) {
+    if (g_functions == nullptr) return true;  // (not checked: as before)
+    const RFuncEntry* last = g_functions + g_function_count;
+    const RFuncEntry* it = std::lower_bound(g_functions, last, address, [](const RFuncEntry& e, u32 a) { return e.addr < a; });
+    return it != last && it->addr == address && it->mode == 0;
+}
+
+/// A game function, called from the hook's context (as hooks.cpp's CallGame). Not one of the library's: nothing called.
 u32 CallGame(RCtx* ctx, u32 function, u32 arg, u32 arg1 = 0) {
+    if (!LibraryHas(function)) return 0;
     u32 regs[16];
     std::copy(std::begin(ctx->r), std::end(ctx->r), regs);
     const u32 flags[4] = {ctx->fn, ctx->fz, ctx->fc, ctx->fv};
@@ -164,6 +178,13 @@ struct Move {
     float scale, tx, ty;
 };
 std::unordered_map<u32, Move> moves;  // group address -> move (this frame's)
+// (1.1) The touch screen's OK and Back (ui006_button00 and 01: its Confirm and Back) and its help line (ui006_help00)
+// as this frame placed them: the app's Confirm and Back plates come while the menu's buttons are not on the top screen,
+// beside the help line (Status). -1 the mode off
+constexpr u32 HASH_BUTTON0 = 0x5547DCD4u, HASH_BUTTON1 = 0x2240EC42u, HASH_HELP = 0xAA4CB539u;
+int buttons_top = -1;
+bool help_top = false;
+Move help_move{1.0f, 0.0f, 0.0f};
 
 /// The layout pass's constants a moved group was given (ObjectConstants), to be given back for the next group.
 struct Swap {
@@ -392,8 +413,20 @@ void Cut(RCtx* ctx, u32 draw, bool cut) {
 
 }  // namespace
 
+std::string Check(const RCodeInfo& info) {
+    g_functions = info.table, g_function_count = info.table ? info.count : 0;
+    std::string missing;
+    for (const GameAddr* f : {&FN_GROUP_CHANGED, &FN_PANE_REDRAW, &FN_ROOM_MORE}) {
+        if (g_functions != nullptr && !LibraryHas(*f)) missing += fmt::format("{}{:08X}", missing.empty() ? "" : ", ", f->Usa());
+    }
+    return missing.empty() ? std::string()
+                           : "one screen: the code library has no function at USA v1.3.0's " + missing + " in this version: "
+                             "those calls are left out (a menu may stay at the game's place)";
+}
+
 std::string Frame(RCtx* ctx, bool on, bool wide) {
     copies.clear();  // (a new frame's: ScaleObject makes them with the mode off too)
+    buttons_top = on ? 0 : -1, help_top = false, help_move = Move{1.0f, 0.0f, 0.0f};
     if (!on) {
         if (was_on) {
             GiveAllBack(ctx);
@@ -428,6 +461,42 @@ std::string Frame(RCtx* ctx, bool on, bool wide) {
         if (n < 0) continue;
         if (rd32(ctx, group + GROUP_FLAGS) & GROUP_SHOWN) shown[n] = true;
         if (Table::kNames[n].block != 0xFFFF) placed.emplace_back(group, Table::kNames[n].block);
+    }
+    // (MH4N_ONESCREEN_TRACE=2: the log also lists the groups shown, by name hash, with the screen each is drawn on and a
+    // p where the table places it, whenever that list changes: the first 300 times. To name a menu's groups on the PC
+    // runner; tools/onescreen_table.py's layouts give the names of the hashes)
+    static const bool trace_groups = [] {
+        const char* v = std::getenv("MH4N_ONESCREEN_TRACE");
+        return v != nullptr && std::atoi(v) >= 2;
+    }();
+    if (trace_groups) {
+        static std::string last_list;
+        static int lists = 0;
+        std::vector<std::pair<u32, u32>> on;  // (hash, group)
+        for (u32 i = 0; i < count; ++i) {
+            const u32 group = rd32(ctx, list + 4 * i);
+            if (group == 0 || !(rd32(ctx, group + GROUP_FLAGS) & GROUP_SHOWN)) continue;
+            on.emplace_back(rd32(ctx, group), group);
+        }
+        std::sort(on.begin(), on.end());
+        std::string key, text;
+        for (const auto& [hash, group] : on) {  // (hash:screen, p placed, @ its position: + 0x28, layout units)
+            const int n = NameIndex(hash);
+            const bool is_placed = n >= 0 && Table::kNames[n].block != 0xFFFF;
+            const std::string one = fmt::format(" {:08X}:{}{}", hash, (rd32(ctx, group + GROUP_FLAGS) & VIEW_MASK) >> VIEW_SHIFT,
+                                                is_placed ? "p" : "");
+            key += one;
+            text += one + fmt::format("@{:.0f},{:.0f}", F(ctx, group + 0x28), F(ctx, group + 0x2c));
+        }
+        static int settle = -1;  // (and a second of frames later, once, where they slid to)
+        if (key != last_list && lists < 300) {  // (a new list: its groups' positions as they are then)
+            last_list = key;
+            ++lists;
+            settle = 60;
+            line += fmt::format("{}one screen: shown{}", line.empty() ? "" : "; ", text);
+        } else if (settle > 0 && --settle == 0) {
+            line += fmt::format("{}one screen: a second later{}", line.empty() ? "" : "; ", text);
+        }
     }
     if (const int n = NameIndex(PSEUDO_PROMPT); n >= 0) {
         shown[n] = rd8(ctx, PROMPT_OWNER + PROMPT_BOUND) != 0 && rd8(ctx, PROMPT_OWNER + PROMPT_KIND0) == 3 &&
@@ -539,6 +608,15 @@ std::string Frame(RCtx* ctx, bool on, bool wide) {
             moves[group] = Move{place.scale, place.tx[own], place.ty};
         }
         if (want == VIEW_TOP && wide) cuts.insert(group);
+        if (want == VIEW_TOP && (flags & GROUP_SHOWN)) {  // (1.1: Status)
+            const u32 hash = rd32(ctx, group);
+            if (hash == HASH_BUTTON0 || hash == HASH_BUTTON1) buttons_top = 1;
+            if (hash == HASH_HELP) {
+                help_top = true;
+                const auto m = moves.find(group);
+                if (m != moves.end()) help_move = m->second;
+            }
+        }
         for (auto& [pane, h] : hidden) {
             if (h.group == group) h.seen = true;
         }
@@ -596,8 +674,9 @@ bool Apply(RCtx* ctx, u32 object, u32 draw, const Move& m) {
     // it has none, and USA v1.3.0's would be another function there)
     const auto& table = GameAddressTable();
     const bool room_more_known =
-        table.empty() || std::binary_search(table.begin(), table.end(),
-                                            std::make_pair(FN_ROOM_MORE.Usa(), GameAddress(FN_ROOM_MORE.Usa())));
+        LibraryHas(FN_ROOM_MORE) &&
+        (table.empty() || std::binary_search(table.begin(), table.end(),
+                                             std::make_pair(FN_ROOM_MORE.Usa(), GameAddress(FN_ROOM_MORE.Usa()))));
     if (room_more_known && game != 0 && size >= (PROJ + 16) * 4 && size <= 0x400 && at + size > end) {
         // the room is full: a new one, as the game takes one for its own constants (the copies of this frame in the
         // full room stay where they are; this room's are made anew)
@@ -657,6 +736,11 @@ void ObjectConstants(RCtx* ctx, u32 object, u32 draw, u32 constants, u32 screen)
 
 bool Placed(u32 object) {
     return moves.count(object) != 0;
+}
+
+int Status(bool* help, float* scale, float* tx, float* ty) {
+    *help = help_top, *scale = help_move.scale, *tx = help_move.tx, *ty = help_move.ty;
+    return buttons_top;
 }
 
 bool ScaleObject(RCtx* ctx, u32 object, u32 draw, float scale, float tx, float ty) {

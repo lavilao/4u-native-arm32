@@ -143,6 +143,7 @@ GuestThread::GuestThread(CodeHost& host, u32 id, Entry entry)
 }
 
 GuestThread::~GuestThread() {
+    ForgetFaultContext(ctx_.get());
     MH4N_ASSERT(State().current != this, "guest thread {} destroyed while it runs", id_);
 }
 

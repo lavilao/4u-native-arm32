@@ -45,7 +45,7 @@ constexpr u32 WithBits(u32 word, u32 first, u32 count, u32 value) {
 
 // The 4-bit parameter mask of a command header expanded to bytes (pica_core.cpp,
 // ExpandBitsToBytes): 0b0101 -> 0x00FF00FF.
-constexpr u32 ExpandMask(u32 mask4) {
+constexpr u32 ExpandMaskSlow(u32 mask4) {
     u32 result = 0;
     for (u32 i = 0; i < 4; ++i) {
         if ((mask4 >> i) & 1u) {
@@ -53,6 +53,16 @@ constexpr u32 ExpandMask(u32 mask4) {
         }
     }
     return result;
+}
+// (render2) The same as a table: the command processor expands one for every register write (the loop above was the
+// hottest line of the Moto's renderer outside the draws)
+inline constexpr std::array<u32, 16> kExpandedMasks = [] {
+    std::array<u32, 16> t{};
+    for (u32 m = 0; m < 16; ++m) t[m] = ExpandMaskSlow(m);
+    return t;
+}();
+constexpr u32 ExpandMask(u32 mask4) {
+    return kExpandedMasks[mask4 & 0xFu];
 }
 
 constexpr bool InRange(u32 id, u32 first, u32 count) {

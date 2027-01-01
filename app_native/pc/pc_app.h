@@ -12,6 +12,7 @@
 // <home>/user and the backups <home>/save_backups; MH4U_SAVE_FOLDER stands in for a folder chosen.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -71,7 +72,14 @@ std::vector<std::pair<std::string, std::string>> pc_files_before_game(const std:
 // The update notice, as Android's (pc_updates.cpp): at the start, GitHub's latest release asked at most once a day on a
 // thread of its own ([Interface] Updates); before the game, a newer one said at most once a day (View opens its page)
 void pc_updates_check(const std::string& home);
-void pc_update_notice(bool spanish);
+// (1.2) The official program (our release build, pc_update.h) updates itself instead: before the game, the new version's
+// card (Update, See changes, Not now), the download's screen, then "the game closes, updates and opens again". true: the
+// program must end now (the helper puts the new files in and opens it again). Another build: the plain notice, false.
+bool pc_update_notice(bool spanish);
+// (1.2) At the start, before the game folder: what the last update did, said once (updated to x, or why it didn't go in)
+void pc_update_after(bool spanish);
+// (1.2) At the program's normal end: an update downloaded and checked goes in now (the helper); true: it was started
+bool pc_update_at_exit();
 // The game folder screen was asked for from the settings (Game folder): the game closes and the program starts again on it
 bool pc_restart_requested();
 // Frame generation's cadence (pc_platform.cpp's present_pacing_cadence): the vsyncs a game frame takes, set each frame by
@@ -90,3 +98,8 @@ int pc_crash_screen(const std::string& why, bool spanish);
 // pair's), -1 when the window was closed. shot (a test): the screen saved to that PNG after a few frames, then -1.
 int pc_message_screen(const std::string& title, const std::string& text, const std::vector<std::string>& wide,
                       const std::vector<std::string>& pair, bool spanish, const char* shot = nullptr);
+// (1.2) The same screen with work going on under its text (the in-app update's download): poll() each frame gives the
+// line under a bar and the bar's fill (0 to 1, below 0 none), and false once the work is over (then the answer is -2);
+// the pair of buttons stays (Cancel)
+int pc_work_screen(const std::string& title, const std::string& text, const std::function<bool(std::string*, float*)>& poll,
+                   const std::vector<std::string>& pair, bool spanish, const char* shot = nullptr);

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,20 @@ std::string Name(int language, int type, int id);
 
 // The name of item `id` in the game's `language` (empty while being read, or with none). Any thread.
 std::string Item(int language, int id);
+
+// (1.2) The item wheel's (the app's item_wheel_ui.cpp): the game's icon sheet's large icons, all of them (columns x rows
+// cells of `cell` pixels side by side, RGBA, grey: the game tints them by the item's colour), and each item's name,
+// icon and colour by its id, in the game's `language` (MHXX's own texts: 0), from the player's RomFS. The icon and the
+// colour where the game keeps its items' table as a file (MHXX, Generations); MH4U and MH3U have theirs in the game's
+// memory, which the hooks read (Port::Hooks::WheelPouch). nullptr while they are being read (it starts that, once a
+// language). Any thread.
+struct ItemLooks {
+    int cell = 0, columns = 0, rows = 0;
+    std::vector<std::uint8_t> rgba;
+    std::vector<std::string> names;          // by item id (empty: none)
+    std::vector<std::uint8_t> icon, colour;  // by item id (empty: from the hooks)
+};
+std::shared_ptr<const ItemLooks> Looks(int language);
 
 // The weapons' icons in the game's `language`: one cell a class (weapon_tree_panel.h's WeaponClass order), `cell`
 // pixels a side, side by side, RGBA; false while being read or with none. Any thread.

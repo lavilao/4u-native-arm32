@@ -102,6 +102,7 @@
 #include "mh4n/hubs.h"
 #include "mh4n/ipc.h"
 #include "mh4n/kernel.h"
+#include "mh4n/local_wireless.h"
 #include "mh4n/loader.h"
 #include "mh4n/log.h"
 #include "mh4n/options.h"
@@ -377,6 +378,18 @@ u64 GameTicks(const UdsState& s) {
 
 bool Is(const UdsState& s, NetworkStatus status) {
     return s.connection_status.status == static_cast<u32>(status);
+}
+
+// The snapshot of mh4n/local_wireless.h: this console's part in the network and the host's address, published after
+// every change of the status (the port's code reads it from the guest's thread).
+void PublishLocalWireless(const UdsState& s) {
+    local_wireless::Snapshot now;
+    now.role = Is(s, NetworkStatus::ConnectedAsHost) ? local_wireless::Role::Host
+               : Is(s, NetworkStatus::ConnectedAsClient) || Is(s, NetworkStatus::ConnectedAsSpectator)
+                   ? local_wireless::Role::Client
+                   : local_wireless::Role::None;
+    now.host_mac = s.network_info.HostMac();
+    local_wireless::Publish(now);
 }
 
 // ---- the room ----------------------------------------------------------------------------------------------
@@ -692,6 +705,7 @@ void HandleEapolPacket(const std::shared_ptr<UdsState>& state, const rooms::Wifi
         } else {
             MH4N_LOG(Error, kLog, "Unknown connection type: {:#x}", static_cast<u32>(s.conn_type));
         }
+        PublishLocalWireless(s);
         // We're now connected, signal the application
         s.connection_status.status_change_reason = static_cast<u32>(NetworkStatusChangeReason::ConnectionEstablished);
         Signal(state, s.connection_status_event);
@@ -993,6 +1007,7 @@ private:
         // actual status value.
         s.connection_status = {};
         s.connection_status.status = static_cast<u32>(NetworkStatus::NotConnected);
+        PublishLocalWireless(s);
         s.node_info.clear();
         s.node_info.push_back(s.current_node);
         s.channel_data.clear();
@@ -1178,6 +1193,7 @@ private:
         s.conn_type = static_cast<ConnectionType>(connection_type);
         // StartConnectionSequence: Connecting, then an authentication frame with SEQ1 to the host.
         s.connection_status.status = static_cast<u32>(NetworkStatus::Connecting);
+        PublishLocalWireless(s);
         rooms::WifiPacket auth_request;
         auth_request.channel = s.network_channel;
         auth_request.data = nwm::GenerateAuthenticationFrame(nwm::AuthenticationSeq::SEQ1);
@@ -1295,6 +1311,7 @@ private:
         s.connection_status.changed_nodes |= 1;
 
         s.network_info.SetHostMac(GetMacAddress(s));
+        PublishLocalWireless(s);
 
         s.node_info[0] = s.current_node;
 
@@ -1357,6 +1374,7 @@ private:
         s.connection_status = {};
         s.connection_status.status = static_cast<u32>(NetworkStatus::NotConnected);
         s.connection_status.network_node_id = node_id;
+        PublishLocalWireless(s);
         s.node_map.clear();
         Signal(s.connection_status_event);
         for (auto& bind_node : s.channel_data) {
@@ -1402,6 +1420,7 @@ private:
         s.connection_status = {};
         s.connection_status.status = static_cast<u32>(NetworkStatus::NotConnected);
         s.connection_status.network_node_id = node_id;
+        PublishLocalWireless(s);
         s.node_map.clear();
         Signal(s.connection_status_event);
 
@@ -1617,7 +1636,20 @@ private:
 
         if (!Is(s, NetworkStatus::ConnectedAsHost) && !Is(s, NetworkStatus::ConnectedAsClient) &&
             !Is(s, NetworkStatus::ConnectedAsSpectator)) {
-            MH4N_LOG(Error, kLog, "Not connected yet.");
+            // (fix1208) MHXX keeps pulling while it has no session (after one ends, in a room's menus): 27,000 lines and
+            // 2.5 MB of a player's log. Told its first 3 times, then at 100, 1,000, 10,000... with the count, as
+            // srv's PublishToSubscriber (MH3U 1.0.2.1).
+            static std::atomic<u32> pulls_unconnected{0};
+            const u32 n = pulls_unconnected.fetch_add(1, std::memory_order_relaxed) + 1;
+            bool tell = n <= 3;
+            for (u32 p = 100; !tell && p != 0 && p <= n; p = p <= 0xFFFFFFFFu / 10 ? p * 10 : 0) {
+                tell = n == p;
+            }
+            if (n <= 3) {
+                MH4N_LOG(Error, kLog, "Not connected yet.");
+            } else if (tell) {
+                MH4N_LOG(Error, kLog, "Not connected yet. ({} times so far; told at 1-3, 100, 1000...)", n);
+            }
             request.MakeReply(1, 0).Push(kErrNotConnected);
             return;
         }

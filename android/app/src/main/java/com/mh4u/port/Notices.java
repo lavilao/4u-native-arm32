@@ -15,14 +15,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Two notices before the game starts, the same in MH4U and MHGU for Android (only REPO, OFFICIAL and the settings
@@ -33,14 +27,18 @@ import java.util.regex.Pattern;
  *    other data is sent); a newer tag than this version is shown at the next start, at most once a day: View opens
  *    the release page, Later goes on. Settings -> Check for updates (mh4u-app.ini [Interface] Updates = off)
  *    turns it off. Offline, or any error: nothing is said.
+ *  - (1.2) The official app updates itself instead: the newer version found is offered by UpdateActivity (its size,
+ *    See changes, Update and Not now; Updater does the download, the checks and the install), and the first start of the
+ *    version it installed says so ("updated"). A copy that isn't official keeps the notice above.
  */
 final class Notices {
     private static final String TAG = "MH4U";
     static final String REPO = "4u-native";
     // the release key's certificate (android/mh4u.keystore), as the README's Official downloads lists it
-    private static final String OFFICIAL = "8DE88D5C5CF89397845AD893B5AAB7E7966474ECFD66DB757838C32A137CC403";
+    static final String OFFICIAL = "8DE88D5C5CF89397845AD893B5AAB7E7966474ECFD66DB757838C32A137CC403";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
-    private static final Pattern TAG_NAME = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+    static final int REQ_UPDATE = 0x75d;  // (UpdateActivity's answer, to the entry's onActivityResult)
+    private static Runnable afterOffer;    // (what the start does after UpdateActivity's Not now)
 
     private Notices() {}
 
@@ -124,42 +122,55 @@ final class Notices {
         return out;
     }
 
-    /** At most once a day, on a thread of its own: asks GitHub for the latest release's tag, and keeps it. */
+    /**
+     * At most once a day, on a thread of its own: asks GitHub for the latest release (Updater.latest: its tag, the APK's
+     * size, its text), and keeps it. (A test build: every start.)
+     */
     static void checkInBackground(Context context) {
         Context c = context.getApplicationContext();
+        Updater.clean(c);  // (what an update's download left)
         if (!updatesOn(c)) return;
         SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis(), last = p.getLong("checked_at", 0);
-        if (now - last < DAY_MS && now >= last) return;
+        if (now - last < DAY_MS && now >= last && !Updater.testing()) return;
         p.edit().putLong("checked_at", now).apply();
         new Thread(() -> {
-            HttpURLConnection http = null;
             try {
-                http = (HttpURLConnection) new URL("https://api.github.com/repos/khorne-hub/" + REPO + "/releases/latest").openConnection();
-                http.setConnectTimeout(8000);
-                http.setReadTimeout(8000);
-                http.setRequestProperty("Accept", "application/vnd.github+json");
-                // (GitHub wants a User-Agent, and Android's own names the phone's model, Android version and build: the
-                // repository's name instead, the same for every phone, so the request says nothing about the device)
-                http.setRequestProperty("User-Agent", REPO);
-                if (http.getResponseCode() != 200) return;
-                StringBuilder body = new StringBuilder();
-                try (InputStream in = http.getInputStream()) {
-                    byte[] buf = new byte[8192];
-                    for (int n; (n = in.read(buf)) > 0 && body.length() < (256 << 10); )
-                        body.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                }
-                Matcher m = TAG_NAME.matcher(body);
-                if (m.find()) {
-                    p.edit().putString("latest", m.group(1)).apply();
-                    Log.i(TAG, "updates: the latest release is " + m.group(1));
-                }
+                Updater.Release r = Updater.latest();
+                keep(c, r);
+                Log.i(TAG, "updates: the latest release is " + r.tag + (r.size > 0 ? " (APK " + r.size + " bytes)" : " (no APK)"));
             } catch (Exception e) {  // (offline, a time-out, anything: nothing to say)
-                Log.i(TAG, "updates: " + e.getClass().getSimpleName());
-            } finally {
-                if (http != null) http.disconnect();
+                Log.i(TAG, "updates: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }, "update-check").start();
+    }
+
+    /** The latest release as GitHub told it, kept for the start's offer. */
+    static void keep(Context c, Updater.Release r) {
+        prefs(c).edit().putString("latest", r.tag).putLong("latest_size", r.size).putString("latest_notes", r.notes).apply();
+    }
+
+    /** The release kept, when it is a plain version newer than this one; null otherwise. */
+    static Updater.Release cachedRelease(Context c) {
+        SharedPreferences p = prefs(c);
+        String tag = p.getString("latest", null);
+        if (!Updater.plainTag(tag) || !newer(tag, version(c))) return null;
+        return new Updater.Release(tag, p.getLong("latest_size", 0), p.getString("latest_notes", ""));
+    }
+
+    /** The version an install was started for (null: none), for the next start's "updated" notice. */
+    static void updating(Context c, String to) {
+        if (to == null) prefs(c).edit().remove("updating_to").apply();
+        else prefs(c).edit().putString("updating_to", to).apply();
+    }
+
+    /** The entry's onActivityResult: UpdateActivity closed without installing (Not now): the start goes on. */
+    static boolean onResult(int request) {
+        if (request != REQ_UPDATE) return false;
+        Runnable then = afterOffer;
+        afterOffer = null;
+        if (then != null) then.run();
+        return true;
     }
 
     /**
@@ -170,6 +181,20 @@ final class Notices {
         boolean es = Look.es();
         String mine = version(a);
         SharedPreferences p = prefs(a);
+        String to = p.getString("updating_to", null);
+        if (to != null) {  // (1.2: the first start after the in-app update)
+            p.edit().remove("updating_to").apply();
+            if (to.equals(mine)) {
+                File backups = PublicFolder.backups(a);
+                Look.notice(a, es ? "ACTUALIZADO A LA " + mine : "UPDATED TO " + mine,
+                        es ? "Ya tienes la versión " + mine + ". Tu partida y tus ajustes siguen como estaban; antes de instalar se "
+                             + "guardó una copia de tu partida" + (backups != null ? " en " + PublicFolder.shown(a) + "/backups" : "") + "."
+                           : "You now have version " + mine + ". Your save and your settings are as they were; before the install "
+                             + "your save was backed up" + (backups != null ? " in " + PublicFolder.shown(a) + "/backups" : "") + ".",
+                        new Look.Choice(es ? "Continuar" : "Continue", true, () -> beforeGame(a, then)));
+                return;
+            }
+        }
         if (!official(a) && !mine.equals(p.getString("unofficial_seen", null))) {
             p.edit().putString("unofficial_seen", mine).apply();
             Look.notice(a, es ? "ESTA NO ES LA VERSIÓN OFICIAL" : "THIS IS NOT THE OFFICIAL VERSION",
@@ -188,11 +213,22 @@ final class Notices {
         SharedPreferences p = prefs(a);
         String latest = p.getString("latest", null), mine = version(a);
         long now = System.currentTimeMillis(), shown = p.getLong("shown_at", 0);
-        if (latest == null || !updatesOn(a) || !newer(latest, mine) || (now - shown < DAY_MS && now >= shown)) {
+        if (latest == null || !updatesOn(a) || !newer(latest, mine) || (now - shown < DAY_MS && now >= shown && !Updater.testing())) {
             then.run();
             return;
         }
         p.edit().putLong("shown_at", now).apply();
+        if (Updater.official(a) && Updater.plainTag(latest)) {  // (1.2: the official app updates itself, UpdateActivity)
+            afterOffer = then;
+            try {
+                a.startActivityForResult(new Intent(a, UpdateActivity.class).putExtra(UpdateActivity.EXTRA_MODE, "offer"), REQ_UPDATE);
+                a.overridePendingTransition(0, 0);
+            } catch (ActivityNotFoundException e) {
+                afterOffer = null;
+                then.run();
+            }
+            return;
+        }
         String v = latest.startsWith("v") || latest.startsWith("V") ? latest.substring(1) : latest;
         // (a copy signed by someone else: Android won't install the official one over it, and uninstalling it deletes the
         // save in Android/data, so the save is exported first)

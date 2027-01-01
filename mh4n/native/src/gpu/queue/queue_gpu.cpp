@@ -149,6 +149,7 @@ void QueueGpu::Start(std::function<void()> make_inner) {
                 throw std::runtime_error("the wrapped GPU could not be created");
             }
             inner_debug_ = dynamic_cast<GpuDebug*>(inner_.get());
+            ahead_ = FindGpu<AheadGpu>(inner_.get());
         } catch (...) {
             start_error_ = std::current_exception();
         }
@@ -318,13 +319,22 @@ Gpu& QueueGpu::ForwardTarget(const char* call) {
 // ----------------------------------------------------------------------------------------
 
 void QueueGpu::Execute(const GxCommand& command) {
-    Finished(Enqueue([this, command] { ForwardTarget("Execute").Execute(command); }));
+    const u64 token = ahead_ != nullptr ? ahead_->Ahead(command) : 0;  // (render2: before it is queued, in the same order)
+    Finished(Enqueue([this, command, token] {
+        ForwardTarget("Execute").Execute(command);
+        if (token != 0) {
+            ahead_->AheadDone(token);  // (whatever the GPUs it wraps did with it)
+        }
+    }));
 }
 
 void QueueGpu::WriteReg(u32 addr, u32 value) {
     {
         std::lock_guard lock(regs_mutex_);
         regs_[addr] = value;
+    }
+    if (ahead_ != nullptr) {
+        ahead_->AheadReg(addr, value);  // (render2: before it is queued, in the same order)
     }
     Finished(Enqueue([this, addr, value] { ForwardTarget("WriteReg").WriteReg(addr, value); }));
 }

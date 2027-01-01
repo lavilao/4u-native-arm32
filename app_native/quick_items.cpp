@@ -1,5 +1,6 @@
 // Quick items on the main screen (quick_items.h).
 #include "quick_items.h"
+#include "app_palette.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,8 +15,8 @@ namespace {
 constexpr float kHeight = .10f;  // the piece's height at size 1, of the window's (68 of the touch screen's 240 rows)
 constexpr float kMargin = .02f;  // its own place: this far above the bottom edge
 // the app's HUD (hunt_bars.cpp, the FPS counter's plate): the stand-in's plate and cells
-constexpr ImU32 kWine = IM_COL32(50, 25, 24, 235), kRule = IM_COL32(176, 34, 30, 255), kMoss = IM_COL32(80, 142, 54, 255),
-                kDeep = IM_COL32(28, 20, 15, 235), kGold = IM_COL32(222, 186, 96, 255), kInk = IM_COL32(244, 232, 200, 255);
+constexpr ImU32 kWine = pal::alpha(pal::PANEL, 235), kRule = pal::RULE_OUT, kMoss = pal::RULE_IN,
+                kDeep = pal::alpha(pal::PLATE, 235), kGold = pal::GOLD, kInk = pal::INK;
 
 struct State {
     bool shown = false, stand_in = false, wide = false;

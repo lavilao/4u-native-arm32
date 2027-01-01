@@ -8,6 +8,7 @@
 // else. (The game state's menu, cLbMain+0x225, stays 1 after a gesture is done and its menu closed, until the hunter
 // moves: it doesn't say the menu closed.) build/town_runs (mh4n's runner, the single-screen mod) has the screenshots.
 #include "town.h"
+#include "app_palette.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -140,10 +141,11 @@ float view_alpha() {
     return -1;
 }
 
-// ---- drawing: the touch controls' colours (touch.cpp): wine-dark plates with red and green rules, bronze and gold
-const ImU32 INK = IM_COL32(244, 232, 200, 255), GOLD = IM_COL32(222, 186, 96, 255), BRONZE = IM_COL32(112, 76, 34, 255),
-            DEEP = IM_COL32(28, 20, 15, 255), GLOW = IM_COL32(255, 214, 92, 255), RED = IM_COL32(176, 34, 30, 255),
-            MOSS = IM_COL32(80, 142, 54, 255), DIM = IM_COL32(204, 186, 160, 255), BRIGHT = IM_COL32(255, 248, 225, 255);
+// ---- drawing: the touch controls' colours (touch.cpp; the MH4U's dusk violet, app_palette.h, by the old names):
+// night-violet plates with amethyst and snow rules (RED, MOSS), dusk-lilac rims (BRONZE) and gold
+const ImU32 INK = pal::INK, GOLD = pal::GOLD, BRONZE = pal::RIM,
+            DEEP = pal::PLATE, GLOW = pal::GLOW, RED = pal::RULE_OUT,
+            MOSS = pal::RULE_IN, DIM = pal::INK_DIM, BRIGHT = pal::INK_LIT;
 
 // What was drawn since `from`, faded by a and scaled by s round c (the open and close animations)
 void animate(ImDrawList* dl, int from, ImVec2 c, float s, float a) {
@@ -167,7 +169,7 @@ void text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 col, const char
 void window_plate(ImDrawList* dl, const ImRect& r, float line) {
     dl->AddRectFilled(ImVec2(r.Min.x + line, r.Min.y + line * 1.5f), ImVec2(r.Max.x + line, r.Max.y + line * 1.5f),
                       IM_COL32(0, 0, 0, 120));
-    dl->AddRectFilled(r.Min, r.Max, IM_COL32(50, 25, 24, 242));
+    dl->AddRectFilled(r.Min, r.Max, pal::alpha(pal::PANEL, 242));
     dl->AddRect(r.Min, r.Max, IM_COL32(0, 0, 0, 255), 0, line);
     dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + line), RED);
     dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Min.y + line * 1.7f), MOSS);
@@ -180,20 +182,20 @@ void window_plate(ImDrawList* dl, const ImRect& r, float line) {
 void row_plate(ImDrawList* dl, const ImRect& r, float line, bool lit, bool pressed = false) {
     float in = line * 1.6f;
     if (lit || pressed) {
-        dl->AddRectFilledMultiColor(r.Min, r.Max, IM_COL32(150, 104, 30, 250), IM_COL32(206, 158, 42, 250),
-                                    IM_COL32(122, 82, 22, 250), IM_COL32(92, 62, 22, 250));
-        if (pressed) dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 236, 170, 46));
+        dl->AddRectFilledMultiColor(r.Min, r.Max, pal::alpha(pal::BAR_MID, 250), pal::alpha(pal::BAR_HI, 250),
+                                    pal::alpha(pal::BAR_LO, 250), pal::alpha(pal::PLATE_LIT, 250));
+        if (pressed) dl->AddRectFilled(r.Min, r.Max, pal::alpha(pal::FOAM, 46));
     } else {
-        dl->AddRectFilled(r.Min, r.Max, IM_COL32(28, 20, 15, 235));
+        dl->AddRectFilled(r.Min, r.Max, pal::alpha(pal::PLATE, 235));
     }
     dl->AddRect(r.Min, r.Max, lit || pressed ? GLOW : BRONZE, 0, line);
     dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in),
-                lit || pressed ? IM_COL32(255, 236, 170, 200) : IM_COL32(222, 186, 96, 150), 0, std::max(1.f, line * .45f));
+                lit || pressed ? pal::alpha(pal::FOAM, 200) : pal::alpha(pal::GOLD, 150), 0, std::max(1.f, line * .45f));
 }
 // a controller's glyph (the settings panel's: settings_icons.h), its middle at c
 void glyph(ImDrawList* dl, ImFont* f, ImVec2 c, float size, int g) {
     SettingsIcons::Ink ink;
-    ink.plate = IM_COL32(28, 20, 15, 240), ink.rim = BRONZE, ink.rule = GOLD, ink.letter = INK;
+    ink.plate = pal::alpha(pal::PLATE, 240), ink.rim = BRONZE, ink.rule = GOLD, ink.letter = INK;
 #ifndef __ANDROID__
     if (pc_glyph(dl, f, c, size, g, ink)) return;  // (the PC: the keyboard's key, a controller's button in its look)
 #endif

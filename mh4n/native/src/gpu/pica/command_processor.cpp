@@ -24,6 +24,7 @@
 #include <utility>
 
 #include "mh4n/log.h"
+#include "mh4n/render2.h"
 
 namespace mh4n::gpu::pica {
 
@@ -300,13 +301,22 @@ void CommandProcessor::ProcessCmdList(u32 paddr, u32 size) {
         if (count == 0) {
             continue;
         }
+        // (render2) The words where the list has them, when it is in memory whole (they are 4-byte aligned there: the list
+        // begins on 8 bytes), without a copy of each into `extra` first; the copy only past the list's end or with no
+        // pointer to it.
         std::array<u32, 255> extra;
-        for (u32 i = 0; i < count; ++i) {
-            extra[i] = ListWord(list_.index + i);
+        std::span<const u32> values;
+        static const bool direct = Render2On("MH4N_LIST_DIRECT");  // (render2; 0: copied word by word, as before)
+        if (direct && list_.head != nullptr && list_.index + count <= list_.length) {
+            values = std::span<const u32>(reinterpret_cast<const u32*>(list_.head + 4 * static_cast<size_t>(list_.index)), count);
+        } else {
+            for (u32 i = 0; i < count; ++i) {
+                extra[i] = ListWord(list_.index + i);
+            }
+            values = std::span<const u32>(extra.data(), count);
         }
         list_.index += count;
 
-        const std::span<const u32> values(extra.data(), count);
         if (!header.group) {
             // The same register written count more times (program and swizzle uploads, tables).
             WriteInternalRegBatch(header.id, values, header.mask, stop_requested);
@@ -473,8 +483,20 @@ void CommandProcessor::WriteInternalRegSequential(u32 id, std::span<const u32> v
     }
     // Azahar copies the runs of ordinary registers in one go and handles each special register
     // on its own; the result is that of writing the registers one by one.
+    // (render2) An ordinary register here, without the call and the mask expanded again for each one: the same steps as
+    // WriteInternalReg's (the delay's count, the masked value, the dirty flag; the log, when on, takes that way).
+    PicaState& s = *state_;
+    const u32 write_mask = ExpandMask(mask);
+    static const bool runs = Render2On("MH4N_REG_RUNS");  // (render2; 0: each register through WriteInternalReg)
     for (u32 i = 0; i < count && !stop_requested; ++i) {
-        WriteInternalReg(id + i, values[i], mask, stop_requested);
+        const u32 r = id + i;
+        if (!runs || log_writes_ || IsSpecialRegister(r)) {
+            WriteInternalReg(r, values[i], mask, stop_requested);
+            continue;
+        }
+        delay_.AddCommands(1);
+        s.regs[r] = (s.regs[r] & ~write_mask) | (values[i] & write_mask);
+        s.dirty.Set(r);
     }
 }
 

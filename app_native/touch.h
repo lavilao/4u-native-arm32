@@ -18,6 +18,12 @@ bool touch_event(const SDL_Event& e, const UiScreens& screens);
 void touch_frame(int width, int height, const UiScreens& screens, bool controller, UiInput& out);
 // Every finger gone (the app went to the background: their ups will not come).
 void touch_reset();
+// (1.2) Buttons on the screen's Item wheel and Use the item picked on the wheel (item_wheel_ui.h)
+bool touch_item_wheel_on();
+bool touch_item_wheel_use();
+// (1.2.1) Where the item wheel opens and its size, the layout in use's (the editor's stand-in of it, Buttons on the screen's
+// Wheel size): item_wheel_panel.h State's at_x, at_y (-1 its usual place) and size
+void touch_item_wheel_spot(float *x, float *y, float *size);
 // The touch controls' vibration for a pressed control (town.cpp's plates too)
 void touch_haptic_tap();
 // What android_main.cpp knows of the game (ui_set_game_state). (The game's frame counter, for how long a quick tap is
@@ -47,6 +53,8 @@ void touch_set_bottom_default(bool shown);
 // settings button at its usual place goes to the screen's bottom-left corner when its column is over the picture, and
 // the controls over the menu are drawn faint (they work as ever; nothing moves).
 void touch_set_one_screen(bool on);
+// (1.2.1: "wheel_size", 0.50 .. 1.20, and "wheel_x", "wheel_y", where the item wheel opens: 0 .. 1 across and down the top
+// screen's picture, the usual place read as where it is now; the layout in use's, saved in its profile too)
 // The controls' settings (the settings panel's Controls tab), by their keys in touch_layout.txt: "controls" (auto, on,
 // off), "opacity" (0.20 .. 1.00), "camera_speed" (0.20 .. 5.00), "camera_smooth" (the drag's turn smoothed: 0 off .. 1,
 // 1.0.1), "attack_style" (0 the pill, 1 two buttons, 2 the corner
@@ -81,6 +89,10 @@ int touch_profile_active();
 int touch_emu_shown(const std::string &key);
 void touch_emu_show(const std::string &key, bool on);
 int touch_profile_kind(int n);
+// (1.1, A10) A profile's name, the player's: "" none; and named so at once, its file written (false: the editor open, an
+// empty slot, the file not written). The MHGU port's the same
+std::string touch_profile_name(int n);
+bool touch_profile_set_name(int n, const std::string &name);
 bool touch_profile_use(int n);
 bool touch_profile_store(int n);
 bool touch_profile_new(int n, int kind);
@@ -99,3 +111,11 @@ bool touch_profile_export_app(int n);
 void touch_profile_import_wait(int n);
 void touch_profile_import_poll();
 bool touch_profile_said(std::string *out);
+// (1.2) Control profiles of the other ports (MHGU, MHXX, MH4U, MH3U) on this device (profile_port.h: the copies each one
+// keeps in Documents/<PORT>/profiles, the .zip files their Export made, khorne-ports' of 1.1): looked for again, how many;
+// one's line ("MHGU · Profile 2 · Bow") and folder; one imported into slot n, converted, its pictures too (IMPORT_*). A
+// .zip of another port's chosen with Import is converted as well. What had no equivalent here, touch_profile_said
+int touch_profile_find();
+std::string touch_profile_found_title(int i);
+std::string touch_profile_found_where(int i);
+int touch_profile_import_found(int n, int i);

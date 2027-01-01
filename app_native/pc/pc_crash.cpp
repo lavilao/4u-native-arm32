@@ -351,12 +351,15 @@ int pc_crash_screen(const std::string& why, bool es) {
                     "does): the mod or its options changed. Make the library again with the mods that are on, or go back to "
                     "the mods of the last start that worked.";
     else if (library)
-        more = es ? "La librería de código no coincide con el código del juego y los mods de código que están activados (los que "
-                    "traen una carpeta exefs). Vuelve a crear la librería con esos mods (Crear el código del juego: se hace en "
-                    "esta PC y tarda un rato), o vuelve a los mods del último inicio que funcionó."
-                  : "The code library doesn't match the game's code with the code mods that are on (the ones with an exefs "
-                    "folder). Build the library again with those mods (Build the game code: it is made on this PC and takes a "
-                    "while), or go back to the mods of the last start that worked.";
+        more = es ? "La librería de código no coincide con el código del juego: se hizo con otro juego, otra versión u otra "
+                    "actualización (una actualización cambiada, como un parche de otra persona, pide crearla de nuevo), o con "
+                    "otros mods de código (los que traen una carpeta exefs). Vuelve a crear la librería con los archivos y los "
+                    "mods que usas ahora (Crear el código del juego: se hace en esta PC y tarda un rato), o vuelve a los mods del "
+                    "último inicio que funcionó."
+                  : "The code library doesn't match the game's code: it was made from another game, version or update (a "
+                    "changed update, such as a patch someone else made, needs it made again), or with other code mods (the "
+                    "ones with an exefs folder). Build the library again with the files and mods you use now (Build the game "
+                    "code: it is made on this PC and takes a while), or go back to the mods of the last start that worked.";
     else if (code_mod && LogSays(log, "exheader.bin:"))
         more = es ? "Un mod de código trae un exheader.bin que no va con el juego o con su propio code.bin (otro juego o región, o "
                     "archivos de dos armados del mod). Vuelve a armar el mod con tu juego, vuelve a los mods del último inicio "

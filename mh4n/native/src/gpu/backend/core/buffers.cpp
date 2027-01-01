@@ -155,7 +155,9 @@ std::span<u8> Buffer::Mapped() const {
 }
 
 void Buffer::Flush(u64 offset, u64 size) const {
-    if (impl_->mapped != nullptr && offset < impl_->desc.size) {
+    // (render2: nothing to do on coherent memory, without the allocator's call: three times a draw on the rings)
+    static const bool skip = Render2On("MH4N_COHERENT_SKIP");  // (render2; 0: the allocator's call every time)
+    if (impl_->mapped != nullptr && !(skip && impl_->coherent) && offset < impl_->desc.size) {
         Backend::Impl& backend = *impl_->backend;
         vmaFlushAllocation(backend.device->allocator, impl_->vulkan()->allocation, offset,
                            std::min(size, impl_->desc.size - offset));
@@ -163,7 +165,7 @@ void Buffer::Flush(u64 offset, u64 size) const {
 }
 
 void Buffer::Invalidate(u64 offset, u64 size) const {
-    if (impl_->mapped != nullptr && offset < impl_->desc.size) {
+    if (impl_->mapped != nullptr && !impl_->coherent && offset < impl_->desc.size) {
         Backend::Impl& backend = *impl_->backend;
         vmaInvalidateAllocation(backend.device->allocator, impl_->vulkan()->allocation, offset,
                                 std::min(size, impl_->desc.size - offset));
@@ -211,6 +213,9 @@ Result<std::shared_ptr<Buffer>> Backend::CreateBuffer(const BufferDesc& desc) {
         if (impl->mapped == nullptr) {
             return Error{fmt::format("buffer \"{}\" could not be mapped", desc.name)};
         }
+        VkMemoryPropertyFlags flags = 0;
+        vmaGetAllocationMemoryProperties(impl_->device->allocator, impl->vulkan()->allocation, &flags);
+        impl->coherent = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
     }
     return std::make_shared<Buffer>(std::move(impl));
 }
@@ -361,9 +366,9 @@ static bool RingInHostMemory(BufferUsage usage) {
     return host && !HasUsage(usage, BufferUsage::Transfer);
 }
 
-Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, std::string name) {
+Result<std::unique_ptr<Ring>> Backend::CreateRing(u64 size, BufferUsage usage, std::string name, u64 tail_bytes) {
     BufferDesc desc;
-    desc.size = size;
+    desc.size = size + tail_bytes;
     desc.heap = Heap::Upload;
     desc.usage = usage;
     desc.name = std::move(name);

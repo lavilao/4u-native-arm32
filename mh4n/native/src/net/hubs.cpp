@@ -35,7 +35,9 @@
 #include <algorithm>
 #include <atomic>
 #include <bitset>
+#include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -49,8 +51,12 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #else
+#include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
+#include <sys/socket.h>
 #endif
 
 #include "../services/cfg/sha256.h"
@@ -259,21 +265,120 @@ u32 WaitReadable(std::initializer_list<ENetSocket> sockets, int timeout_ms) {
     return ready;
 }
 
-bool Resolve(const std::string& host, u16 port, ENetAddress* out) {
+// A server's IPv4 addresses (1.0.2.7). The name is looked up with getaddrinfo on a thread of its own and waited for
+// `timeout_ms` at most: the system's resolver has no time limit of its own (on mobile data a DNS server that went quiet
+// held a lookup for a minute and more), and an answer that comes later is dropped. Every address of the name is kept
+// (ENet's lookup took the first), and the last good answer for each name is used when a lookup fails or is late: a
+// community server on a dynamic-DNS name, a carrier's DNS that hiccups. `why`: what went wrong, for the log.
+// (never destroyed: a lookup thread still running when the process ends may write into them)
+std::mutex& g_lookup_cache_mutex = *new std::mutex;
+std::map<std::string, std::vector<enet_uint32>>& g_lookup_cache = *new std::map<std::string, std::vector<enet_uint32>>;
+
+std::vector<ENetAddress> ResolveAll(const std::string& host, u16 port, int timeout_ms, std::string* why = nullptr) {
+    std::vector<ENetAddress> out;
     if (!rooms::detail::EnsureEnet()) {
-        return false;
+        if (why != nullptr) *why = "no network";
+        return out;
     }
-    ENetAddress address{};
-    if (enet_address_set_host(&address, host.c_str()) != 0 || address.host == ENET_HOST_ANY) {
-        return false;
+    ENetAddress literal{};
+    if (enet_address_set_host_ip(&literal, host.c_str()) == 0 && literal.host != ENET_HOST_ANY) {
+        literal.port = port;
+        out.push_back(literal);
+        return out;
     }
-    address.port = port;
-    *out = address;
-    return true;
+    struct Lookup {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
+        int error = 0;
+        std::vector<enet_uint32> hosts;
+    };
+    auto q = std::make_shared<Lookup>();
+    std::thread([q, host] {
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        const int err = getaddrinfo(host.c_str(), nullptr, &hints, &res);
+        std::vector<enet_uint32> hosts;
+        for (addrinfo* r = err == 0 ? res : nullptr; r != nullptr && hosts.size() < 4; r = r->ai_next) {
+            if (r->ai_family == AF_INET && r->ai_addr != nullptr) {
+                hosts.push_back(reinterpret_cast<const sockaddr_in*>(r->ai_addr)->sin_addr.s_addr);
+            }
+        }
+        if (res != nullptr) freeaddrinfo(res);
+        if (!hosts.empty()) {
+            std::lock_guard lock(g_lookup_cache_mutex);
+            g_lookup_cache[host] = hosts;
+        }
+        std::lock_guard lock(q->mutex);
+        q->hosts = std::move(hosts);
+        q->error = err;
+        q->done = true;
+        q->cv.notify_all();
+    }).detach();
+    std::vector<enet_uint32> hosts;
+    bool done = false;
+    int error = 0;
+    {
+        std::unique_lock lock(q->mutex);
+        q->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&q] { return q->done; });
+        done = q->done;
+        error = q->error;
+        hosts = q->hosts;
+    }
+    if (hosts.empty()) {
+        const std::string reason = done ? fmt::format("the name has no address (lookup error {})", error)
+                                        : fmt::format("the name lookup took over {} s", timeout_ms / 1000);
+        {
+            std::lock_guard lock(g_lookup_cache_mutex);
+            const auto it = g_lookup_cache.find(host);
+            if (it != g_lookup_cache.end()) hosts = it->second;
+        }
+        if (!hosts.empty()) {
+            MH4N_LOG(Info, kLog, "{}: {}: its last known address is used", host, reason);
+        } else if (why != nullptr) {
+            *why = reason;
+        }
+    }
+    for (const enet_uint32 h : hosts) {
+        ENetAddress a{};
+        a.host = h;
+        a.port = port;
+        out.push_back(a);
+    }
+    return out;
+}
+
+std::string AddressText(const ENetAddress& address) {
+    char text[64] = "?";
+    enet_address_get_host_ip(&address, text, sizeof text);
+    return text;
+}
+
+// Why the last Connect on this thread failed (1.0.2.7, for the log: a server "unreachable" for minutes on mobile data
+// said nothing more): no answer in time, refused, no route...
+thread_local std::string t_connect_error;
+
+std::string SocketErrorText(int error) {
+#ifdef _WIN32
+    switch (error) {
+    case WSAECONNREFUSED: return "refused (nothing listens on that port)";
+    case WSAENETUNREACH:
+    case WSAEHOSTUNREACH: return "no route to it";
+    case WSAETIMEDOUT: return "timed out";
+    default: return fmt::format("error {}", error);
+    }
+#else
+    if (error == ECONNREFUSED) return "refused (nothing listens on that port)";
+    if (error == ENETUNREACH || error == EHOSTUNREACH) return "no route to it";
+    return fmt::format("{} (error {})", std::strerror(error), error);
+#endif
 }
 
 // A TCP connection, made within `timeout_ms` (a null socket if not): non-blocking, without Nagle's delay
 Socket Connect(const ENetAddress& address, int timeout_ms) {
+    t_connect_error = "no socket";
     Socket socket(enet_socket_create(ENET_SOCKET_TYPE_STREAM));
     if (!socket) {
         return {};
@@ -281,18 +386,42 @@ Socket Connect(const ENetAddress& address, int timeout_ms) {
     enet_socket_set_option(socket.Get(), ENET_SOCKOPT_NONBLOCK, 1);
     enet_socket_set_option(socket.Get(), ENET_SOCKOPT_NODELAY, 1);
     if (enet_socket_connect(socket.Get(), &address) != 0) {
+#ifdef _WIN32
+        t_connect_error = SocketErrorText(WSAGetLastError());
+#else
+        t_connect_error = SocketErrorText(errno);
+#endif
         return {};
     }
     enet_uint32 wait = ENET_SOCKET_WAIT_SEND;
     if (enet_socket_wait(socket.Get(), &wait, static_cast<enet_uint32>(timeout_ms)) != 0 ||
         (wait & ENET_SOCKET_WAIT_SEND) == 0) {
+        t_connect_error = fmt::format("no answer within {} s", (timeout_ms + 500) / 1000);
         return {};
     }
     int error = 0;
     if (enet_socket_get_option(socket.Get(), ENET_SOCKOPT_ERROR, &error) == 0 && error != 0) {
+        t_connect_error = SocketErrorText(error);
         return {};
     }
+    t_connect_error.clear();
     return socket;
+}
+
+// The first of `addresses` that takes a connection (each given `timeout_ms`); `used`: that one. On failure, `why` says
+// what the last one did.
+Socket ConnectAny(const std::vector<ENetAddress>& addresses, int timeout_ms, ENetAddress* used, std::string* why) {
+    for (const ENetAddress& a : addresses) {
+        Socket socket = Connect(a, timeout_ms);
+        if (socket) {
+            if (used != nullptr) *used = a;
+            return socket;
+        }
+        if (why != nullptr) {
+            *why = fmt::format("{}: {}{}", AddressText(a), t_connect_error, addresses.size() > 1 ? ", and its other addresses" : "");
+        }
+    }
+    return {};
 }
 
 // A UDP socket bound to `host` (network order; ENET_HOST_ANY: every address), port 0: the system's choice
@@ -805,13 +934,30 @@ const char* JoinErrorName(JoinError error) {
 
 // ---- LIST ---------------------------------------------------------------------------------------------------------
 
+namespace {
+// (1.0.2.7) A list's outcome in the log when it changes for a server - what was unreached and why, or the address that
+// answered - not at each of the menu's checks
+void LogListOutcome(const std::string& server, ServerState state, const std::string& detail) {
+    static std::mutex mutex;
+    static std::map<std::string, std::pair<ServerState, std::string>> last;
+    std::lock_guard lock(mutex);
+    auto& was = last[server];
+    if (was.first == state && was.second == detail) return;
+    was = {state, detail};
+    MH4N_LOG(Info, kLog, "hub server {}: {}{}{}", server, ServerStateName(state), detail.empty() ? "" : ", ", detail);
+}
+}  // namespace
+
 ListResult List(const std::string& server, Region region, const std::string& key, int timeout_ms) {
     ListResult result;
     std::string host;
     u16 port = 0;
-    ENetAddress address{};
-    if (!ParseServer(server, &host, &port) || !Resolve(host, port, &address)) {
+    std::string why;
+    const std::vector<ENetAddress> addresses =
+        ParseServer(server, &host, &port) ? ResolveAll(host, port, std::max(timeout_ms, 5000), &why) : std::vector<ENetAddress>{};
+    if (addresses.empty()) {
         result.state = ServerState::NotFound;
+        LogListOutcome(server, result.state, why);
         return result;
     }
     const u16 proto = LinkProtocol(region);
@@ -820,9 +966,13 @@ ListResult List(const std::string& server, Region region, const std::string& key
         return result;
     }
     const s64 start = NowMs();
-    Socket socket = Connect(address, std::min(timeout_ms, 3000));
+    // (1.0.2.7: 5 s for each address, 3 before: a phone's radio that wakes for the first packet, a lost SYN sent again
+    // after a second and then three, got no connection in 3 s on mobile data)
+    ENetAddress address{};
+    Socket socket = ConnectAny(addresses, std::max(std::min(timeout_ms, 6000), 5000), &address, &why);
     if (!socket) {
         result.state = ServerState::Unreachable;
+        LogListOutcome(server, result.state, why);
         return result;
     }
     const std::array<u8, kHeaderSize> header = Header(proto, key);
@@ -830,15 +980,17 @@ ListResult List(const std::string& server, Region region, const std::string& key
     u8 type = 0;
     std::vector<u8> payload;
     const s64 asked = NowMs();
-    const int left = static_cast<int>(std::max<s64>(timeout_ms - (asked - start), 500));
+    const int left = static_cast<int>(std::max<s64>(timeout_ms - (asked - start), 3000));  // (the answer: 3 s at least)
     if (!SendFrame(socket.Get(), kList, header.data(), header.size()) ||
         !ReadFrame(socket.Get(), reader, left, &type, &payload)) {
         result.state = ServerState::NoAnswer;
+        LogListOutcome(server, result.state, "connected at " + AddressText(address) + ", no list in time");
         return result;
     }
     result.ms = static_cast<int>(NowMs() - asked);
     if (type == kError && payload.size() >= 4) {
         result.state = StateOfError(Get32(payload.data()));
+        LogListOutcome(server, result.state, ServerErrorText(Get32(payload.data())));
         return result;
     }
     if (type != kHubs || payload.size() < 4) {
@@ -855,6 +1007,7 @@ ListResult List(const std::string& server, Region region, const std::string& key
         }
     }
     result.state = ServerState::Online;
+    LogListOutcome(server, result.state, "at " + AddressText(address));
     return result;
 }
 
@@ -965,9 +1118,10 @@ void SendToRoom(const HostSession& s, Endpoint& e, const u8* data, std::size_t s
 void PlayerThread(std::shared_ptr<HostSession> s, u64 ticket) {
     ThreadCount counted;
     const ENetAddress server = s->Server();  // (this pair's, TCP and UDP)
-    Socket tcp = Connect(server, 3000);
+    Socket tcp = Connect(server, 6000);
     if (!tcp) {
-        MH4N_LOG(Info, kLog, "a player's connection through the hub server failed (no connection)");
+        MH4N_LOG(Info, kLog, "a player's connection through the hub server failed (no connection to {}: {})",
+                 AddressText(server), t_connect_error);
         return;
     }
     const std::array<u8, kHeaderSize> header = Header(s->proto, s->request.key);
@@ -1214,15 +1368,39 @@ void ListerThread(std::shared_ptr<HostSession> s) {
     u16 port = 0;
     ParseServer(s->request.server, &host, &port);
     bool told_lost = false;
+    // (1.0.2.7: a server that can't be reached is asked again after 5, 10, 20 and then every 30 s, not 30 s each time -
+    // a mobile network whose first connection fails while its radio wakes, or a community server back from a restart,
+    // lists the hub in seconds - with 6 s for each of the name's addresses, and the log says which and why)
+    int retry_s = 5;
+    const auto next_retry = [&retry_s] {
+        const int now = retry_s;
+        retry_s = std::min(retry_s * 2, 30);
+        return now;
+    };
     while (!s->stop.load()) {
         if (!RoomOf(*s).IsOpen()) {
             break;
         }
-        ENetAddress resolved{};
-        if (!Resolve(host, port, &resolved)) {
-            MH4N_LOG(Info, kLog, "hub server {} not found: the hub is not listed (trying again in 30 s)", s->request.server);
+        std::string why;
+        const std::vector<ENetAddress> addresses = ResolveAll(host, port, 10000, &why);
+        if (addresses.empty()) {
+            const int wait_s = next_retry();
+            MH4N_LOG(Info, kLog, "hub server {} not found ({}): the hub is not listed (trying again in {} s)",
+                     s->request.server, why, wait_s);
             SetHostStatus(s.get(), [](HostStatus& st) { st.state = ServerState::NotFound; });
-            if (!Nap(s, 30000)) {
+            if (!Nap(s, wait_s * 1000)) {
+                break;
+            }
+            continue;
+        }
+        ENetAddress resolved = addresses.front();
+        Socket tcp = ConnectAny(addresses, 6000, &resolved, &why);
+        if (!tcp) {
+            const int wait_s = next_retry();
+            MH4N_LOG(Info, kLog, "hub server {} unreachable ({}): the hub is not listed (trying again in {} s)",
+                     s->request.server, why, wait_s);
+            SetHostStatus(s.get(), [](HostStatus& st) { st.state = ServerState::Unreachable; });
+            if (!Nap(s, wait_s * 1000)) {
                 break;
             }
             continue;
@@ -1237,15 +1415,6 @@ void ListerThread(std::shared_ptr<HostSession> s) {
                 std::thread(RelayThread, s).detach();
             }
         }
-        Socket tcp = Connect(resolved, 3000);
-        if (!tcp) {
-            MH4N_LOG(Info, kLog, "hub server {} unreachable: the hub is not listed (trying again in 30 s)", s->request.server);
-            SetHostStatus(s.get(), [](HostStatus& st) { st.state = ServerState::Unreachable; });
-            if (!Nap(s, 30000)) {
-                break;
-            }
-            continue;
-        }
         const std::array<u8, kHeaderSize> header = Header(s->proto, s->request.key);
         std::array<u8, kListingSize> listing = CurrentListing(*s);
         FrameReader reader(kMaxTunnelFrame);
@@ -1256,19 +1425,21 @@ void ListerThread(std::shared_ptr<HostSession> s) {
             !(type == kHosted && payload.size() >= 8)) {
             const bool error = type == kError && payload.size() >= 4;
             const u32 code = error ? Get32(payload.data()) : 0;
-            MH4N_LOG(Info, kLog, "hub server {}: can't list the hub ({}); trying again in 30 s", s->request.server,
-                     error ? ServerErrorText(code) : "no answer");
+            const int wait_s = error ? 30 : next_retry();  // (a server's refusal holds: 30 s, as before)
+            MH4N_LOG(Info, kLog, "hub server {}: can't list the hub ({}); trying again in {} s", s->request.server,
+                     error ? ServerErrorText(code) : "no answer", wait_s);
             SetHostStatus(s.get(), [error, code](HostStatus& st) {
                 st.state = error ? StateOfError(code) : ServerState::NoAnswer;
             });
-            if (!Nap(s, 30000)) {
+            if (!Nap(s, wait_s * 1000)) {
                 break;
             }
             continue;
         }
+        retry_s = 5;
         const u64 id = Get64(payload.data());
-        MH4N_LOG(Info, kLog, "hub listed on the hub server {} ({} hubs, link protocol {:#06x}{}): hub {}",
-                 s->request.server, RegionName(RegionOfProgram(s->request.program_id)), s->proto,
+        MH4N_LOG(Info, kLog, "hub listed on the hub server {} at {} ({} hubs, link protocol {:#06x}{}): hub {}",
+                 s->request.server, AddressText(resolved), RegionName(RegionOfProgram(s->request.program_id)), s->proto,
                  Trimmed(s->request.key).empty() ? ", public" : ", for players with the same key", HexId(id));
         SetHostStatus(s.get(), [id](HostStatus& st) {
             st.state = ServerState::Online;
@@ -1453,14 +1624,17 @@ void TunnelThread(std::shared_ptr<JoinSession> s) {
     std::string host;
     u16 port = 0;
     ENetAddress server{};
-    if (!ParseServer(r.server, &host, &port) || !Resolve(host, port, &server)) {
-        MH4N_LOG(Info, kLog, "joining hub {}: hub server {} not found", HexId(r.hub_id), r.server);
+    std::string why;
+    const std::vector<ENetAddress> addresses =
+        ParseServer(r.server, &host, &port) ? ResolveAll(host, port, 8000, &why) : std::vector<ENetAddress>{};
+    if (addresses.empty()) {
+        MH4N_LOG(Info, kLog, "joining hub {}: hub server {} not found ({})", HexId(r.hub_id), r.server, why);
         fail(JoinError::ServerNotFound);
         return;
     }
-    Socket tcp = Connect(server, 3000);
+    Socket tcp = ConnectAny(addresses, 6000, &server, &why);
     if (!tcp) {
-        MH4N_LOG(Info, kLog, "joining hub {}: can't reach the hub server {}", HexId(r.hub_id), r.server);
+        MH4N_LOG(Info, kLog, "joining hub {}: can't reach the hub server {} ({})", HexId(r.hub_id), r.server, why);
         fail(JoinError::ServerUnreachable);
         return;
     }

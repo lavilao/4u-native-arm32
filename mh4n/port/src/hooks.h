@@ -107,6 +107,39 @@ void ScrollItemBar(int steps);
 /// The app's finger held on the item bar: the bar open, its neighbours shown, as while L is held (without L). Any thread.
 void HoldItemBarOpen(bool open);
 
+/// (1.2) The item wheel (the app's item_wheel_ui.cpp): the hunter's Item Pouch as its item bar sees it, and a slot of it put
+/// on the bar as the game's own turn puts one (the selected slot and the bar's turn written, past the handler's own checks).
+/// No hook point of its own: read and written once a frame at the frame's own point (MH4U: Frame, as ItemBarStep; MHXX and
+/// Generations: mhxx_items.inc; MH3U: Mh3uFrameTiming, hooks.cpp). Which slots the bar stops on is the game's own walk (its "next slot
+/// with an item" from the empty place to the right), made only while the app's wheel is open (WatchWheel).
+struct WheelPouch {
+    static constexpr int SLOTS = 64;
+    std::uint32_t serial = 0;   // grows each frame it is read (0: never)
+    int slots = 0;              // the game's pouch slots
+    int item_pages = 3;         // the items': the first item_pages * 8 slots, each its own place on the wheel
+    int empty = -1;             // the bar's empty place (no item), -1 none
+    int selected = -1;          // the slot on the bar now
+    int language = -1;          // the game's (its folders' row: 1 eng .. 5 ita), -1 not known
+    std::uint16_t id[SLOTS] = {};
+    std::int16_t count[SLOTS] = {};
+    std::uint8_t usable[SLOTS] = {};  // the bar stops on it now
+    // its icon and its colour from the game's items' table where it is in memory (MH4U, MH3U); 0xff: not known here
+    std::uint8_t icon[SLOTS] = {}, colour[SLOTS] = {};
+    std::uint32_t tint[SLOTS] = {};   // (MH3U) that colour's RGBA as the game's table has it (ImGui's order), 0 none
+    int order[SLOTS] = {};      // the bar's order from its empty place, to the right
+    int n_order = 0;
+};
+/// The app's wheel is open or opening: the pouch is read each frame for a moment more. Any thread.
+void WatchWheel();
+/// The last read; false: none lately (no hunter's bar: a town, a menu, a cutscene). Any thread.
+bool WheelPouchNow(WheelPouch* out);
+/// The hunter's item bar is there now (a quest, the hunter played). Any thread.
+bool WheelReady();
+/// That slot to the bar at the next frame the hunter may pick an item (a moment at most, then dropped). Any thread.
+void PickWheelSlot(int slot);
+/// Grows each time a pick was taken. Any thread.
+std::uint32_t WheelPicks();
+
 /// A tap on the target camera (the app's tap on its icon, which the single-screen mod puts on the top screen): what the
 /// touch screen's panel does with a tap (one monster: on and off; two: the first, the second, off). In a hunt, at the
 /// next frame. Any thread.
@@ -152,6 +185,13 @@ struct GameState {
     int items_wide = 0;         // 1 the panel's wide form: that slot and the one beside it (slot + 3)
     int touch_items_slot = -1;  // the same panel on the touch screen now whatever quick_items says (the PC's keys tap
     int touch_items_wide = 0;   // its items): its slot while a quest's small panels are up, -1 none; its wide form
+    // (1.1) the single screen (onescreen.cpp Status): the touch screen's Confirm and Back (ui006_button00, 01) drawn on
+    // the top screen now: 1 yes, 0 no, -1 the mode off (or a code mod's single screen, which draws its own); its help
+    // line (ui006_help00) drawn there: one_screen_help 1, at one_screen_help_rect (left, top, right, bottom: fractions
+    // of the top screen's picture). The app's Confirm and Back plates come while the buttons are not there, beside it
+    int one_screen_buttons = -1;
+    int one_screen_help = 0;
+    float one_screen_help_rect[4] = {};
     std::uint32_t frame = 0;    // the game's frame counter when this was worked out
     struct HudPart {
         int shown = 0;          // 1 drawn in the last frames

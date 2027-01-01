@@ -26,6 +26,17 @@
 // widescreen and field of view), so the number stays where the hit was while the camera moves. Any drop counts: a
 // hunter's hit, a bomb, poison, another player's (the room keeps everyone's health the same).
 //
+// "By hit" (1.2, the app's DamageNumberColour = byhit, as the other ports'): the game works every hit on a monster out
+// in its hit step (0x00be9c14: any attacker, a hunter's weapon or shot, a Palico's, a monster's, a bomb), and hands the
+// hit's total to uEnemy::addPartDamage (0x00921f3c, the part's counters: its only caller, at 0x00bebe28). A hook point
+// there (config/hooks.txt, so the library's id changed) reads what the hit was from the step's own state: the attack
+// (r4) says how well it landed (+0x06: 4 and 3 a weak point, 2 normal, 0 a hard part, where the weapon bounces), fixed
+// damage (+0x3a 0x1d), its elements (+0x40) and the affinity roll (+0x4c: 2 critical, 1 feeble, with +0x30 0x20000), its
+// place (+0x20, where it landed); the raw and element parts of the total are still in s16 and s18. Each hit then waits
+// for its monster's health to drop (up to HIT_WAIT frames): the drop is shared among the hits that made it, each its own
+// number with what it was (MH3U's and the MHGU port's way); a drop with no hit read for it (poison, another hunter's
+// hit in a room) is plain.
+//
 // Monster health bars (monster_health_bar). Once a frame, every large monster of the quest that is alive (not dead, not
 // captured), with its health and maximum (+ 0x3e8, + 0x3ec) and whether it is in the hunter's area, in sEnemy's order:
 // Healths() for the app, which draws a bar for each over the top screen. Nothing is written, so it is the same in a
@@ -62,6 +73,7 @@ GameAddr GAME_CONTROL{0x00fb6b7c};    // sGameControl*
 GameAddr SCAMERA_INSTANCE{0x0105729c};  // sMhCamera*
 GameAddr FRAME_COUNTER{0x010571d4};   // u32: the game's frame counter (hunt_trace's lines: the runner's fN)
 GameAddr SPLAYER{0x00fb83e8};         // sPlayer*: the hunters' units at +0xa98, by player number
+GameAddr HIT_STEP_RETURN{0x00bebe2c}; // the hit step's (0x00be9c14) call of uEnemy::addPartDamage: its return address
 
 constexpr u32 ENEMY_SLOTS = 0x18, ENEMY_SLOT_COUNT = 32;
 constexpr u32 EM_INFO = 0xe28;           // monster: its status block
@@ -78,6 +90,15 @@ constexpr u32 GAME_CONTROL_LANGUAGE = 0x11;  // u8: the game's language, its fol
 constexpr u32 SPLAYER_UNITS = 0xa98;     // uPlayer*[4], by player number (0 for a place nobody plays)
 constexpr u32 SCAMERA_VIEWPORTS = 0x18, VIEWPORT_SIZE = 0x1a8, VIEWPORT_CAMERA = 0x04, VIEWPORT_DISPLAY = 0x16;
 constexpr u32 CAMERA_EYE = 0x40, CAMERA_UP = 0x50, CAMERA_TARGET = 0x60;  // vec3s (0x00b70fe0)
+// the attack the hit step works out (its r4; By hit)
+constexpr u32 AT_LEVEL = 0x06;           // u8: how well it landed (0x00bea554 ...): 4, 3 a weak point, 2 normal, 0 hard
+constexpr u32 AT_PLACE = 0x20;           // vec3: where it landed (the step copies its r3's there first)
+constexpr u32 AT_FLAGS = 0x30;           // u32: AT_ROLLED the affinity is rolled for it (0x00beb230)
+constexpr u32 AT_KIND = 0x3a;            // u8: AT_KIND_FIXED fixed damage (0x00beb60c: the total is -attack)
+constexpr u32 AT_ELEMENTS = 0x40;        // u32: 0x10 fire, 0x20 water, 0x200 thunder, 0x40 ice, 0x80 dragon (0x00beaf7c)
+constexpr u32 AT_ROLL = 0x4c;            // u8: the affinity roll: 2 critical (x1.25), 1 feeble (x0.75), 0 neither
+constexpr u32 AT_ROLLED = 0x20000;
+constexpr u8 AT_KIND_FIXED = 0x1d;
 
 constexpr float PAINT_KEEP = 7400.0f;    // the timer kept on a monster: above the Palico's 7200 (0x00985edc)
 constexpr float PAINT_LOW = 7300.0f;     // under this it is set to PAINT_KEEP again
@@ -280,6 +301,32 @@ struct Dealt {
 };
 std::vector<Dealt> dealt;
 u32 next_id = 1;
+
+// (By hit) the hits on monsters the hit step worked out (PartDamage), each waiting for its monster's health to drop (up
+// to HIT_WAIT frames): the drop is then shared among them, each its own number with what it was. A hit whose drop never
+// comes (a room's guest: the host's game works the health out) shows its own total, which the monster's next drops pay
+// back first (credit), so that no damage is shown twice.
+struct Hit {
+    u32 monster = 0;
+    float world[3] = {};
+    bool placed = false;  // (world is where the hit landed; else the body's middle when it is shown)
+    int total = 0, elem = 0;
+    u8 kind = kHitNormal, element = 0;
+    s8 crit = 0;
+    int frames = 0;
+};
+constexpr int HIT_WAIT = 12;
+constexpr std::int64_t CREDIT_NS = 3000000000;
+constexpr size_t MAX_HITS = 32;
+std::vector<Hit> hits;
+struct Credit {
+    u32 monster = 0;
+    int left = 0;
+    std::int64_t since = 0;
+};
+std::vector<Credit> credits;
+bool hits_hooked = false;  // (the library has the hook point: SetHitsHooked)
+u32 hunter_area = 0;       // (the hunter's area of the map, as the last frame read it)
 std::mutex numbers_mutex;
 std::vector<Number> published;  // Numbers(), under the mutex
 std::atomic<bool> any_published{false};
@@ -303,6 +350,73 @@ void PublishHealths(std::vector<Health>&& list) {
     any_healths.store(!healths.empty(), std::memory_order_relaxed);
 }
 
+/// One number of `value` (and `elem` of the element, By hit's second number) at the world place `at` (lifted), as a new
+/// number or (Burst) added to this monster's run still going; not for a monster in another area of the map.
+void AddNumber(RCtx* ctx, u32 monster, bool here, const float at[3], int value, int elem, u8 kind, s8 crit, u8 element,
+               std::int64_t now, const char* where) {
+    static const char* const kKinds[] = {"plain", "normal", "a weak point", "hard", "fixed"};
+    Dealt d{};
+    std::memcpy(d.world, at, sizeof d.world);
+    d.world[1] += NUMBER_LIFT;
+    d.number.value = value;
+    d.number.elem = elem;
+    d.number.element = element;
+    d.number.kind = kind;
+    d.number.crit = crit;
+    d.number.born_ns = d.number.last_ns = now;
+    d.number.id = next_id++;
+    d.monster = monster;
+    Dealt* run = nullptr;  // (Burst: this monster's number of a run still going)
+    for (Dealt& o : dealt) {
+        if (options.burst && o.monster == monster &&
+            now - o.number.last_ns < static_cast<std::int64_t>(kBurstSeconds * 1e9))
+            run = &o;
+    }
+    if (run != nullptr) {
+        run->number.value += value, run->number.elem += elem, run->number.hits++, run->number.last_ns = now;
+        if (kind == kHitWeak || run->number.kind == kHitPlain) run->number.kind = kind;  // (a run: its best hit's look)
+        if (crit > 0) run->number.crit = crit;
+        if (element) run->number.element = element;
+    } else if (here && std::isfinite(d.world[0] + d.world[1] + d.world[2])) {
+        if (dealt.size() >= MAX_NUMBERS) dealt.erase(dealt.begin());
+        dealt.push_back(d);
+    }
+    if (options.trace) {
+        Log(fmt::format("hunt aids: f{} monster {:08X}: a number of {}{} at the {}, {}{}{}", rd32(ctx, FRAME_COUNTER),
+                        monster, value, elem ? fmt::format(" + {} of element {}", elem, element) : std::string(), where,
+                        kKinds[std::min<int>(kind, 4)], crit > 0 ? ", critical" : crit < 0 ? ", feeble" : "",
+                        here ? "" : " (in another area: not shown)"));
+    }
+}
+
+/// The hits whose drop didn't come in HIT_WAIT frames (a room's guest): their own totals, owed to the next drops.
+void AgeHits(RCtx* ctx, std::int64_t now) {
+    for (auto it = hits.begin(); it != hits.end();) {
+        if (++it->frames <= HIT_WAIT) {
+            ++it;
+            continue;
+        }
+        const Seen* s = Find(it->monster);
+        float at[3];
+        if (it->placed || s == nullptr) {
+            std::memcpy(at, it->world, sizeof at);
+        } else {
+            for (int k = 0; k < 3; ++k) at[k] = ReadF32(ctx, it->monster + UNIT_CENTER + 4 * k);
+        }
+        const bool here = s != nullptr && HeapPointer(s->info) && rd8(ctx, s->info + INFO_AREA) == hunter_area;
+        AddNumber(ctx, it->monster, here, at, it->total - it->elem, it->elem, it->kind, it->crit, it->element, now,
+                  it->placed ? "hit (no drop of its health)" : "body's middle (no drop of its health)");
+        Credit* c = nullptr;
+        for (Credit& o : credits) {
+            if (o.monster == it->monster) c = &o;
+        }
+        if (c == nullptr) credits.push_back(Credit{it->monster, 0, now}), c = &credits.back();
+        if (now - c->since > CREDIT_NS) c->left = 0;
+        c->left += it->total, c->since = now;
+        it = hits.erase(it);
+    }
+}
+
 }  // namespace
 
 std::vector<Number> Numbers() {
@@ -313,7 +427,7 @@ std::vector<Number> Numbers() {
     const std::int64_t now = SteadyNs();
     std::vector<Number> out;
     for (const Number& n : published) {  // (a Burst run lasts from its last hit)
-        if (now - n.last_ns <= static_cast<std::int64_t>(kNumberSeconds * 1e9)) out.push_back(n);
+        if (now - n.last_ns <= static_cast<std::int64_t>(NumberSeconds() * 1e9)) out.push_back(n);
     }
     return out;
 }
@@ -336,6 +450,7 @@ bool SetOption(const std::string& key, const std::string& value) {
         options.damage_numbers = IsOn(value);
         if (!options.damage_numbers) {
             dealt.clear();
+            hits.clear(), credits.clear();
             Publish({});
         }
     } else if (key == "damage_number_burst") {
@@ -360,6 +475,69 @@ bool HealthBarOn() {
     return options.health_bar;
 }
 
+double NumberSeconds() {
+    static const double seconds = [] {
+        const char* v = std::getenv("MH4N_TEST_NUMBER_SECONDS");
+        const double t = v ? std::atof(v) : 0.0;
+        return t >= 1.0 && t <= 30.0 ? t : kNumberSeconds;
+    }();
+    return seconds;
+}
+
+bool HitKindsKnown() {
+    return hits_hooked;
+}
+
+void SetHitsHooked(bool on) {
+    hits_hooked = on;
+}
+
+void PartDamage(RCtx* ctx, void (*original)(RCtx*)) {
+    const u32 monster = ctx->r[0], lr = ctx->r[14], attack = ctx->r[4];
+    const int total = static_cast<s32>(ctx->r[2]);
+    if (options.damage_numbers && lr == HIT_STEP_RETURN && HeapPointer(monster) && DataPointer(attack) && total > 0 &&
+        hits.size() < MAX_HITS) {
+        // the step's own parts of the total (0x00beb658: raw x the critical's multiplier, then + the element's), still
+        // in s16 and s18; a total the step changed since (a monster's share, a fifth) keeps their proportion
+        float raw = ctx->f.s[16], elem = ctx->f.s[18];
+        if (!(raw >= 0 && elem >= 0 && raw + elem > 0) || !std::isfinite(raw + elem)) raw = static_cast<float>(total), elem = 0;
+        Hit h;
+        h.monster = monster;
+        h.total = total;
+        const bool fixed = rd8(ctx, attack + AT_KIND) == AT_KIND_FIXED;
+        h.elem = fixed ? 0 : std::clamp(static_cast<int>(std::lround(total * elem / (raw + elem))), 0, total);
+        const u32 elements = rd32(ctx, attack + AT_ELEMENTS);
+        h.element = h.elem <= 0 ? 0 : elements & 0x10 ? 1 : elements & 0x20 ? 2 : elements & 0x200 ? 3 : elements & 0x40 ? 4
+                                   : elements & 0x80 ? 5 : 0;
+        if (h.element == 0) h.elem = 0;
+        const u8 level = rd8(ctx, attack + AT_LEVEL);
+        const u8 roll = (rd32(ctx, attack + AT_FLAGS) & AT_ROLLED) != 0 ? rd8(ctx, attack + AT_ROLL) : 0;
+        h.crit = roll == 2 ? 1 : roll == 1 ? -1 : 0;
+        h.kind = fixed                      ? kHitFixed
+                 : level == 3 || level == 4 ? kHitWeak
+                 : level == 0               ? kHitHard
+                                            : kHitNormal;
+        for (int k = 0; k < 3; ++k) h.world[k] = ReadF32(ctx, attack + AT_PLACE + 4 * k);
+        h.placed = std::isfinite(h.world[0] + h.world[1] + h.world[2]) &&
+                   (h.world[0] != 0 || h.world[1] != 0 || h.world[2] != 0);
+        if (!h.placed) {
+            for (int k = 0; k < 3; ++k) h.world[k] = ReadF32(ctx, monster + UNIT_CENTER + 4 * k);
+        }
+        hits.push_back(h);
+        if (options.trace) {
+            Log(fmt::format("hunt aids: f{} hit on {:08X}: {} (raw {:.1f}, element {:.1f} of {:x}), level {}, roll {} "
+                            "(x{:.2f}), kind {:x}, by {}, part {}, at {:.0f},{:.0f},{:.0f}{}",
+                            rd32(ctx, FRAME_COUNTER), monster, total, raw, elem, elements, level, roll, ctx->f.s[19],
+                            rd8(ctx, attack + AT_KIND), rd8(ctx, attack + 0x66), ctx->r[1], h.world[0], h.world[1],
+                            h.world[2], h.placed ? "" : " (the body's middle)"));
+        }
+    } else if (options.trace && options.damage_numbers && total > 0 && lr != HIT_STEP_RETURN) {
+        Log(fmt::format("hunt aids: f{} part damage on {:08X}: {} from {:08X} (not the hit step)", rd32(ctx, FRAME_COUNTER),
+                        monster, total, lr));
+    }
+    original(ctx);
+}
+
 int GameLanguage() {
     return language.load(std::memory_order_relaxed);
 }
@@ -373,6 +551,8 @@ void Reset() {
     if (const char* v = std::getenv("MH4N_HUNT_COST")) options.cost = IsOn(v);
     seen.clear();
     dealt.clear();
+    hits.clear(), credits.clear();
+    hits_hooked = false;  // (hooks.cpp's Install says it again once the hook point is set)
     in_quest = false;
     frames = 0;
     for (CameraSeen& c : cameras) c = CameraSeen{};
@@ -443,6 +623,7 @@ void Frame(RCtx* ctx) {
             in_quest = false;
             seen.clear();
             dealt.clear();
+            hits.clear(), credits.clear();
             Publish({});
             PublishHealths({});
         }
@@ -450,6 +631,7 @@ void Frame(RCtx* ctx) {
     }
     in_quest = true;
     const u32 area = rd32(ctx, control + GAME_CONTROL_AREA) & 0xff;
+    hunter_area = area;
     const u32 players = rd32(ctx, SPLAYER);
     int hunters = 0;  // (the hunters in the quest: more than this console's own, a room's quest)
     for (u32 n = 0; n < 4 && HeapPointer(players); ++n) {
@@ -509,9 +691,8 @@ void Frame(RCtx* ctx) {
         } else if (s->painted_by_us) {
             Unpaint(ctx, *s);
         }
-        // the numbers: a drop of health since the last frame
+        // the numbers: a drop of health since the last frame (By hit: shared among the hits that made it)
         if (options.damage_numbers && health < s->health && s->health - health < 100000) {
-            Dealt d{};
             float hit[3], center[3];
             for (int k = 0; k < 3; ++k) {
                 hit[k] = ReadF32(ctx, monster + UNIT_HIT + 4 * k);
@@ -519,40 +700,59 @@ void Frame(RCtx* ctx) {
             }
             const bool placed = std::memcmp(hit, s->hit, sizeof hit) != 0 && (hit[0] != 0 || hit[1] != 0 || hit[2] != 0);
             std::memcpy(s->hit, hit, sizeof hit);
-            std::memcpy(d.world, placed ? hit : center, sizeof d.world);
-            d.world[1] += NUMBER_LIFT;
-            d.number.value = s->health - std::max(health, 0);
-            d.number.born_ns = d.number.last_ns = now;
-            d.number.id = next_id++;
-            d.number.kind = kHitPlain;
-            d.monster = monster;
-            Dealt* run = nullptr;  // (Burst: this monster's number of a run still going)
-            for (Dealt& o : dealt) {
-                if (options.burst && o.monster == monster &&
-                    now - o.number.last_ns < static_cast<std::int64_t>(kBurstSeconds * 1e9))
-                    run = &o;
+            const bool here = rd8(ctx, info + INFO_AREA) == area;
+            int drop = s->health - std::max(health, 0);
+            for (Credit& c : credits) {  // (hits already shown with no drop: paid back first)
+                if (c.monster != monster || c.left <= 0) continue;
+                if (now - c.since > CREDIT_NS) {
+                    c.left = 0;
+                    continue;
+                }
+                const int paid = std::min(c.left, drop);
+                c.left -= paid, drop -= paid;
             }
-            if (run != nullptr) {
-                run->number.value += d.number.value, run->number.hits++, run->number.last_ns = now;
-            } else if (rd8(ctx, info + INFO_AREA) == area && std::isfinite(d.world[0] + d.world[1] + d.world[2])) {
-                if (dealt.size() >= MAX_NUMBERS) dealt.erase(dealt.begin());
-                dealt.push_back(d);
+            int sum = 0, n = 0;
+            for (const Hit& h : hits) {
+                if (h.monster == monster) sum += h.total, ++n;
+            }
+            if (n > 0 && drop > 0) {
+                int left = drop, seen_hits = 0;
+                for (auto it = hits.begin(); it != hits.end();) {
+                    if (it->monster != monster) {
+                        ++it;
+                        continue;
+                    }
+                    const int v = ++seen_hits == n ? left
+                                                   : static_cast<int>(static_cast<std::int64_t>(drop) * it->total /
+                                                                      std::max(sum, 1));
+                    left -= v;
+                    const int e =
+                        it->total > 0 ? static_cast<int>(static_cast<std::int64_t>(v) * it->elem / it->total) : 0;
+                    AddNumber(ctx, monster, here, it->placed ? it->world : center, v - e, e, it->kind, it->crit,
+                              it->element, now, it->placed ? "hit" : "body's middle");
+                    it = hits.erase(it);
+                }
+            } else if (drop > 0) {
+                AddNumber(ctx, monster, here, placed ? hit : center, drop, 0, kHitPlain, 0, 0, now,
+                          placed ? "hit" : "body's middle");
             }
             if (options.trace) {
-                Log(fmt::format("hunt aids: f{} monster {:08X} health {} -> {} (max {}): a number of {} at the {}{}",
+                Log(fmt::format("hunt aids: f{} monster {:08X} health {} -> {} (max {}): {} of it shown{}{}",
                                 rd32(ctx, FRAME_COUNTER), monster, s->health, health,
-                                static_cast<s32>(rd32(ctx, info + INFO_HEALTH + 4)),
-                                d.number.value, placed ? "hit" : "body's middle",
-                                rd8(ctx, info + INFO_AREA) == area ? "" : " (in another area: not shown)"));
+                                static_cast<s32>(rd32(ctx, info + INFO_HEALTH + 4)), drop,
+                                n > 0 ? fmt::format(" for {} hit(s)", n) : std::string(),
+                                here ? "" : " (in another area: not shown)"));
             }
         }
         s->health = health;
     }
+    if (!hits.empty()) AgeHits(ctx, now);  // (By hit: the hits whose drop did not come)
     // monsters gone (another area's left, a quest's end): forget them; with both options off, all of them (a timer of
     // ours went back to 0 just above: from the next frame on nothing is read)
     seen.erase(std::remove_if(seen.begin(), seen.end(), [](const Seen& s) { return s.frame != frames; }), seen.end());
     if (!any) {
         seen.clear(), dealt.clear(), in_quest = false;
+        hits.clear(), credits.clear();
         Publish({});
         PublishHealths({});
         return;
@@ -577,7 +777,7 @@ void Frame(RCtx* ctx) {
     if (options.damage_numbers || !dealt.empty()) {
         dealt.erase(std::remove_if(dealt.begin(), dealt.end(),
                                    [now](const Dealt& d) {
-                                       return now - d.number.last_ns > static_cast<std::int64_t>(kNumberSeconds * 1e9);
+                                       return now - d.number.last_ns > static_cast<std::int64_t>(NumberSeconds() * 1e9);
                                    }),
                     dealt.end());
         const Camera camera = TopCamera(ctx);

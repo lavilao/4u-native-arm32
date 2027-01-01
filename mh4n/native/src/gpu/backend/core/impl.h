@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gpu/backend/core/policy.h"
+#include "mh4n/render2.h"
 #include "gpu/backend/rhi.h"
 #include "gpu/backend/vulkan_access.h"
 #include "plume_vulkan.h"
@@ -59,6 +60,7 @@ struct ThreadState {
     u32 open_count = 0;    // recorders begun on the thread and neither submitted nor dropped
     u64 next_sequence = 0; // the sequence number of the next recorder the thread begins
     u64 last_submitted_sequence = 0; // the highest sequence number of a submitted recorder
+    std::thread::id id;              // (render2) the thread's, for Backend::Impl::fast_thread (ThisThreadState)
 };
 
 struct PendingFence {
@@ -84,6 +86,9 @@ struct Backend::Impl : std::enable_shared_from_this<Backend::Impl> {
     // over the render area). Off on an Adreno with a Vulkan 1.1 driver (ClearLoadOpsFor, device.cpp): there such a pass
     // loads its attachments, and its depth clear is a clear command inside it.
     bool clear_load_ops = true;
+    // Every pass's render area the whole of its attachments, its viewport and scissor still its own box (WholeRenderAreaFor,
+    // device.cpp: an Adreno on a Vulkan 1.1 driver, the bloom's small passes beside each other in one target)
+    bool whole_render_area = false;
     VkPhysicalDeviceLimits limits = {};
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
 
@@ -120,6 +125,10 @@ struct Backend::Impl : std::enable_shared_from_this<Backend::Impl> {
     // The owner rule.
     std::mutex thread_mutex;
     std::unordered_map<std::thread::id, ThreadState> threads;  // (entries are never erased: their addresses hold)
+    // (render2) the entry of the thread that asked ThisThreadState last: the renderer, nearly always; read without a lock
+    // or a thread-local (an emulated one on Android before API 29: a function call per access, two a call, at every
+    // ring commit and image use of every draw). An entry's `id` never changes once it is published here.
+    std::atomic<ThreadState*> fast_thread{nullptr};
     // A number no other backend of the process had (OpenRecorderOfThisThread's cache tells backends apart by it, as a
     // new backend can come at the address of one destroyed).
     const u64 serial = [] {
@@ -147,6 +156,11 @@ struct Backend::Impl : std::enable_shared_from_this<Backend::Impl> {
 // binding arena ask at every draw). Only the thread itself writes its entry's `open`. Null until the thread has
 // begun a recorder on that backend.
 inline ThreadState* ThisThreadState(Backend::Impl& backend) {
+    static const bool fast_on = Render2On("MH4N_FAST_THREAD");  // (render2; 0: the thread-local way only, as before)
+    if (ThreadState* fast = fast_on ? backend.fast_thread.load(std::memory_order_acquire) : nullptr;
+        fast != nullptr && fast->id == std::this_thread::get_id()) {
+        return fast;
+    }
     thread_local u64 cached_serial = 0;
     thread_local ThreadState* cached = nullptr;
     if (cached_serial != backend.serial) {
@@ -157,7 +171,9 @@ inline ThreadState* ThisThreadState(Backend::Impl& backend) {
         }
         cached_serial = backend.serial;
         cached = &it->second;
+        cached->id = it->first;
     }
+    backend.fast_thread.store(cached, std::memory_order_release);
     return cached;
 }
 
@@ -260,14 +276,23 @@ struct Buffer::Impl {
     std::unique_ptr<::plume::RenderBuffer> buffer; // a ::plume::VulkanBuffer
     BufferDesc desc;
     u8* mapped = nullptr; // the whole buffer, for the Upload and Readback heaps
+    bool coherent = false; // (render2) its memory is host-coherent: Flush and Invalidate have nothing to do
 
     ::plume::VulkanBuffer* vulkan() const { return static_cast<::plume::VulkanBuffer*>(buffer.get()); }
 };
+
+// (render2) A number for each distinct set shape, and one for each distinct list of them (a pipeline's), the same for
+// equal ones in the whole process: the recorder compares these instead of the shapes' slot vectors (at every set bound
+// and every pipeline change of every draw).
+u32 SetShapeId(const BindingSetDesc& desc);
+u32 SetShapesId(const std::vector<BindingSetDesc>& sets);
 
 struct BindingSet::Impl {
     std::shared_ptr<Backend::Impl> backend;
     std::unique_ptr<::plume::RenderDescriptorSet> set;
     BindingSetDesc desc;
+    u32 shape_id = 0;       // (render2) SetShapeId(desc)
+    u32 dynamic_count = 0;  // (render2) its UniformBufferDynamic slots
 };
 
 struct Pipeline::Impl {
@@ -276,6 +301,8 @@ struct Pipeline::Impl {
     std::unique_ptr<::plume::RenderPipeline> pipeline; // destroyed before the layout
     bool compute = false;
     std::vector<BindingSetDesc> sets;
+    u32 sets_id = 0;               // (render2) SetShapesId(sets)
+    std::vector<u32> set_shape_ids;  // (render2) SetShapeId of each
 };
 
 // ---- Functions the other modules use -------------------------------------------------------------
@@ -307,6 +334,12 @@ std::unique_ptr<::plume::RenderCommandList> TakeCommandList(Backend::Impl& backe
 // After the render pass of a pass with no attachments has ended (EndPass, or the targets module's Settle if it ends one): clears
 // `attachmentless_pass` and records the memory barrier that makes the pass's storage writes visible to what follows (N2-12).
 void AttachmentlessPassEnded(Recorder::Impl& recorder);
+
+// (render4) The compute stage among the destination stages of the image barriers (targets/layouts.cpp's ImageBarrier)
+// and of the attachmentless pass's barrier: 0, or VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT with MH4N_IMAGE_COMPUTE=1 (an
+// A/B aid). No compute shader of the renderer touches one of its images except the readback's, which orders the image's
+// earlier writes before its dispatch with a barrier of its own (readback.cpp); the compute stage stays in their sources.
+VkPipelineStageFlags ImageBarrierComputeStage();
 
 // A binding set of the given shape. `buffers_only` is what Backend::CreateBindingSet passes: a shape with
 // images, samplers or texel buffers is refused there and made through here by the targets module.

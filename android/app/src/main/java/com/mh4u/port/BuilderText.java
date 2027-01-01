@@ -34,14 +34,18 @@ final class BuilderText {
     static String status(BuilderService.Job j, boolean es) {
         if (j.status.equals("paused-hot")) {  // (with the battery's temperature, where the phone gives it: what was read)
             String battery = Float.isNaN(j.batteryC) ? ""
-                    : String.format(Locale.ROOT, es ? " (batería a %.0f °C)" : " (battery at %.0f °C)", j.batteryC);
-            return es ? "En pausa: el teléfono está muy caliente" + battery + ". Sigue solo cuando se enfríe."
-                      : "Paused: the phone is too hot" + battery + ". It goes on by itself when it cools down.";
+                    : String.format(Locale.ROOT, es ? " (a %.0f °C)" : " (at %.0f °C)", j.batteryC);
+            return es ? "En pausa: la batería está muy caliente" + battery + ". Sigue sola en unos minutos."
+                      : "Paused: the battery is too hot" + battery + ". It goes on by itself in a few minutes.";
         }
         if (j.status.equals("warm"))
             return (es ? "Más despacio: el teléfono está caliente. " : "Slower: the phone is warm. ") + now(j, es);
+        if (j.status.equals("hot"))
+            return (es ? "Más despacio: el teléfono está muy caliente. " : "Slower: the phone is hot. ") + now(j, es);
         if (j.status.equals("paused-battery"))
             return es ? "En pausa: queda poca batería. Conecta el cargador." : "Paused: the battery is low. Plug in the charger.";
+        if (j.attempt > 1)  // (its process closed by the system: going on by itself, BuilderService.RETRIES)
+            return (es ? "Sigue tras un corte del sistema. " : "Going on after the system closed it. ") + now(j, es);
         return now(j, es);
     }
 
@@ -85,6 +89,13 @@ final class BuilderText {
                 return es ? "No se puede escribir en la carpeta del juego. Elige una carpeta en la memoria del teléfono o en la tarjeta SD a la que el juego tenga acceso."
                           : "The game's folder can't be written. Choose a folder in the phone's storage or on an SD card the game has access to.";
             case "extract": case "version": case "mods":
+                // (the tools' own words, said plainly: tools/extract_ncch.py, romfs_image.py)
+                if (text != null && text.contains("encrypted"))
+                    return es ? "Tu copia del juego está cifrada: el port solo lee una copia descifrada, la tuya. La app no descifra nada."
+                              : "Your copy of the game is encrypted: the port only reads a decrypted copy of your own. The app decrypts nothing.";
+                if (text != null && (text.contains("truncated") || text.contains("cut short") || text.contains("leaves the file")))
+                    return es ? "Tu copia del juego está cortada: el archivo no se copió entero. Vuelve a copiarlo a la carpeta y crea el código otra vez."
+                              : "Your copy of the game is cut short: the file wasn't copied whole. Copy it to the folder again and build the code again.";
                 return es ? "Tus archivos del juego no son los que hacen falta: el juego y la actualización 1.3.0 de América (o 1.1.0 de Europa), descifrados, de tu propia copia. Si usas un mod de código, tiene que ser para esa versión."
                           : "Your game files aren't the ones needed: the game and its USA 1.3.0 update (or the European 1.1.0), decrypted, from your own copy. A code mod has to be for that version.";
             case "memory":

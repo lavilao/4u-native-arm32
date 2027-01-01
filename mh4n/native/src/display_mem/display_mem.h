@@ -54,7 +54,7 @@ struct RuntimeLink {
     std::atomic<u32> game_frame{0};
 };
 
-class DisplayMemGpu final : public gpu::Gpu, public present::Display {
+class DisplayMemGpu final : public gpu::Gpu, public present::Display, public gpu::WrapperGpu {
 public:
     // `inner` is the GPU every call is forwarded to; its register file seeds the shadow.
     DisplayMemGpu(gpu::Host& host, std::unique_ptr<gpu::Gpu> inner);
@@ -76,6 +76,7 @@ public:
     // Gives the GPU the runtime's clock, the top screen's rows and the game's frame counter.
     void Attach(std::shared_ptr<RuntimeLink> link);
     gpu::Gpu& Inner() { return *inner_; }
+    gpu::Gpu* WrappedGpu() override { return inner_.get(); }  // (render2: the queue finds the renderer's AheadGpu through it)
 
 private:
     std::optional<present::ScreenImage> BuildScreen(u32 screen);

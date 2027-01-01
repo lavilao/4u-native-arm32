@@ -31,6 +31,11 @@ partida se copia a mano.
   - **De la PC al teléfono:** en el emulador, clic derecho en el juego, **Open Save Data Location**, y copia esa carpeta a la
     carpeta de Drive que sincroniza el teléfono. En el teléfono, cuando la app de sincronización la haya bajado: engranaje,
     **Sistema**, **Tu partida**, **Importar partida**, **Elegir carpeta**, y elígela.
+- **Desde la 1.2, khorne-ports:** la app y el MH4U para PC (el de este repositorio) pueden compartir una partida: en
+  cada uno, **Carpeta de partidas**, **Usar khorne-ports (sincronizar)**. En la PC ofrece Mi unidad de Google Drive para
+  PC (u OneDrive, Dropbox o una carpeta que elijas), en el teléfono `khorne-ports` en su almacenamiento, que una app de
+  sincronización mantiene igual a esa carpeta del Drive; **Sincronizar entre dispositivos** lo explica paso a paso. La
+  forma de arriba, con los emuladores, sigue sirviendo.
 - Juega en un dispositivo a la vez y guarda antes de cambiar. En el teléfono, la partida que se reemplaza queda en
   `save_backups`. Más: [Importar tu partida](#importar-tu-partida) y [Exportar tu partida](#exportar-tu-partida).
 
@@ -78,6 +83,26 @@ partida se copia a mano.
   pantalla** pone la pantalla táctil en la segunda pantalla, y se toca ahí; solo aparece si hay una, y si se va vuelve
   la disposición que tenías. En lado a lado, la pantalla táctil queda fuera del agujero de la cámara o la muesca del
   borde
+- **SGSR 1** (engranaje, **Gráficos y audio**, **Filtro de escalado**): Snapdragon Game Super Resolution 1 agranda la
+  pantalla de arriba en una sola pasada, más liviano que FSR 1, en cualquier GPU, con su propia **Nitidez de SGSR 1**
+  (80 % por defecto). En el teléfono el filtro también tiene **Píxeles nítidos**
+- **Resolución 3D por encima de la pantalla:** **Resolución 3D** también tiene 125, 150 y 200 % (en rojo): la imagen se
+  dibuja más grande y se achica, más nítida, pero usa más GPU y memoria y puede bajar los FPS, calentar el teléfono o
+  cerrar el juego. Bajo tu responsabilidad
+- **Viñeta** (engranaje, **Gráficos y audio**, **Color**, apagada por defecto): las esquinas de la pantalla de arriba más
+  oscuras, de 0 a 100, nunca la pantalla táctil ni este menú
+- **Límite de calor** (engranaje, **Gráficos y audio**, y en la pantalla de creación, el mismo ajuste): **Normal**, para
+  teléfonos, o **Alto (ventilador)**, solo para equipos con ventilador como las consolas portátiles: el juego no manda
+  sus hilos a los núcleos de ahorro y sube los relojes antes, y la creación en el teléfono aguanta un escalón de calor
+  más y pausa con la batería a 52 °C en vez de 47 °C. En un teléfono sin ventilador puede calentarse demasiado y gastar
+  la batería más rápido: bajo tu responsabilidad
+- **Tamaño del contador de FPS:** Chico, Mediano (por defecto) o Grande
+- **La app con el color propio del MH4U** (1.2): las opciones, los controles táctiles y su editor, el chat, los avisos y
+  las pantallas de la app en el violeta noche y el dorado del ícono propio del MH4U (hasta la 1.1 tenía el ícono y los
+  colores del MHGU), como los ports de MHXX y MH3U tienen los suyos
+- **Límite de calor: Sin límite** (1.2; engranaje, **Gráficos y audio**, y en la pantalla de creación), además de
+  **Normal** y **Alto (ventilador)**, con su aviso en rojo: el equipo puede calentarse mucho y gastar mucha más batería.
+  Bajo tu riesgo
 
 ### Controles táctiles
 
@@ -151,6 +176,10 @@ partida se copia a mano.
   controles táctiles, el engranaje también; hazlo otra vez en cualquier lugar para que vuelvan. Arrastrar la cámara,
   mantener un botón o un segundo dedo nunca los ocultan. Activado por defecto: engranaje, **Controles**, **Controles
   táctiles**, **Pulsación larga oculta los controles**
+- **Acomodar el HUD para el táctil:** mientras los controles táctiles están en la pantalla de un teléfono 20:9 o
+  19,5:9, el mapa que el juego dibuja en la pantalla principal va a la izquierda de los botones de arriba a la derecha
+  en vez de quedar debajo. Activado por defecto: engranaje, **Controles**, **Controles táctiles**, **Acomodar el HUD
+  para el táctil**
 - **Deslizar entre botones:** un pulgar que se desliza de un botón a otro deja los dos apretados, como dos dedos (R a A es
   R + A, R a X es R + X, como pide la glaive insecto); al volver al primero, ese solo. Activado por defecto: engranaje,
   **Controles**, **Botones en la pantalla**, **Deslizar entre botones: los dos apretados**
@@ -159,6 +188,43 @@ partida se copia a mano.
 - El teclado de tu teléfono para el nombre de tu cazador y el chat
 - Vibración al tocar, opacidad y velocidad de la cámara ajustables, y **Suavizado de la cámara** (engranaje, **Controles**,
   apagado por defecto): el giro de la cámara al arrastrar entra de a poco, y llega entero
+- **Juegos de imágenes, por nombre y por arma:** una imagen con el nombre de un botón va sola a ese botón al agregarla:
+  `<botón>.png`, como `attack.png`, `dodge.png`, `guard.png`, `sheathe.png`, `stick.png`, `stick_knob.png`,
+  `menupad.png`, `ml.png` o `combo1.png` (la ventana **Imagen** del editor dice el nombre de cada botón). Con un arma
+  adelante, `<arma>-<botón>.png`, se ve solo con esa arma en la mano: `gs`, `ls`, `sns`, `db`, `hammer`, `hh`, `lance`, `gl`, `sa`, `cb`, `ig`, `lbg`, `hbg`, `bow` (por ejemplo `gs-attack.png`,
+  `bow-fire.png`). En Android, **Agregar imágenes** toma una carpeta entera de una vez; en PC, varios archivos. Los
+  nombres son los mismos en los ports de MHGU, MHXX, MH4U y MH3U, así un juego se puede compartir (exporta un perfil para
+  compartirlo con sus imágenes)
+- **Una imagen en cada botón:** las pestañas del pad del menú (L y R) y SELECT también llevan una, y el editor las mueve
+  y les cambia el tamaño por separado. **Letras**, en la ventana **Imagen**, dibuja las letras de un botón (A+X) sobre tu
+  imagen
+- **Nombres de perfiles:** la página de un perfil, **Nombre**: un nombre tuyo (Arco, Lanza, Emulador...), que se ve en
+  las listas
+- **Botón de correr solo** (engranaje, **Controles**, **Botones en la pantalla**, apagado por defecto): un toque arranca
+  una carrera que sigue sola; otro toque, la palanca, el arma o un menú la terminan
+- **ZR abre el chat en los pueblos:** la ZR táctil en un pueblo abre el chat con el teclado, para escribir una línea en
+  el acto; en una misión es la patada
+- **Confirmar y Volver en menús** (engranaje, **Controles**, **Botones en la pantalla**, activado por defecto): con un
+  menú del juego abierto y la pantalla táctil oculta, dos placas, **Volver (B)** y **Confirmar (A)**, donde la pantalla
+  no tiene esos botones; en el **Modo de pantalla única** salen donde su menú no los tiene, abajo a la izquierda junto a su línea de ayuda
+- **Árbol de armas: mostrar lo que sigue** (engranaje, **Gráficos y audio**, **Pantalla y HUD**, **Ayudas de caza**,
+  apagado por defecto): el árbol de armas nombra cada mejora de la línea, con sus datos y materiales, en vez de un "?"
+  después del paso siguiente
+- **Rueda de objetos** (1.2; engranaje, **Controles**, **Botones en la pantalla**, **Rueda de objetos**, apagada por
+  defecto): la bolsa como un anillo de 8 lugares, cada objeto siempre en la misma dirección, con los íconos, nombres y
+  cantidades del juego. Se abre con su botón (mantener y deslizar hasta un objeto, o tocar y tocar un objeto), con una
+  pulsación larga en la barra de objetos, con una tecla en PC (G, con el ratón) o con un botón del mando que elijas
+  (con la palanca derecha). **Usar el objeto elegido en la rueda** (apagado por defecto) lo usa en el acto
+- **Rueda de objetos: dónde se abre y su tamaño** (1.2.1; **Personalizar controles y HUD**, o **Tamaño de la rueda** y
+  su posición horizontal y vertical en **Controles**, **Botones en la pantalla**): arrastra la vista previa del anillo
+  adonde quieras que se abra y cambia su tamaño (50–120 %); **Restablecer** la vuelve al centro y al 100 %. Mientras no
+  lo muevas, el botón de la rueda queda junto a la barra de objetos.
+- **Perfiles de controles de otro port** (1.2; la página de un perfil, **Importar de otro juego**): un perfil del port
+  de MHGU, MHXX, MH4U o MH3U que esté en este equipo (`Documents/<juego>/profiles`, la carpeta de khorne-ports, o un
+  .zip que hizo su **Exportar**) pasa a este, y se listan los controles que este juego no tiene. Cada port deja una
+  copia de sus perfiles en `Documents/<juego>/profiles` para los otros
+- **La carrera trabada sigue** (1.2) después de abrir y cerrar un menú: la carrera trabada de la palanca y el botón de
+  correr solo la retoman al cerrarse el menú; con el menú abierto, la palanca mueve su cursor
 
 ### Mandos y teclado
 
@@ -193,13 +259,29 @@ partida se copia a mano.
 - **Enviar todo a la caja** al terminar una misión, y un **acceso directo en el inicio** con tu propia imagen: mira
   [Opciones](#opciones)
 - **El código del juego creado en el teléfono**, sin PC: mira el [Paso 3](#paso-3-crea-el-código-del-juego)
-- Trucos para **comer y beber más rápido**, y **Comodidades** según los mods QOL de jM5557: mira
-  [Mods y trucos](#mods-y-trucos)
+- **Comodidades** según los mods QOL de jM5557 y el port del MHXX (**Saltar escenas con A**, **Comer y beber más
+  rápido**): mira [Comodidades](#comodidades)
+- Las opciones en línea del MHGU: **Vida de los monstruos** según los cazadores, **Misiones de la Caravana en el
+  Gathering Hall** y **Sincronizar monstruos chicos**: mira
+  [Jugar con otros](#vida-de-los-monstruos-misiones-de-la-caravana-y-monstruos-chicos)
 - Jugando solo, el juego espera mientras las opciones o el editor del diseño están abiertos
 - El juego se pausa cuando sales de la app
 - Si el juego se cierra por un error, una pantalla te avisa y te deja compartir el registro
 - Un aviso cuando sale una versión nueva, y cuando una copia no es la oficial: mira
   [Descargas oficiales](#descargas-oficiales)
+- **Color de los números de daño: Por golpe** (1.2; engranaje, **Gráficos y audio**, **Pantalla y HUD**, **Ayudas de
+  caza**): el color de cada golpe como lo calculó el juego, como en los otros ports: punto débil naranja, golpe normal
+  blanco, parte dura gris con chispas, el elemento como un segundo número más chico de su color, una chispa roja en
+  un crítico y una línea azul en un golpe débil
+- **Un hilo del juego más liviano** (1.2): el id del hilo y la copia de palabras del juego los hace la app, con los
+  mismos resultados
+- **khorne-ports** (1.2; engranaje, **Sistema**, **Tu partida**, **Carpeta de partidas**, **Usar khorne-ports
+  (sincronizar)**; Android y PC): una carpeta para las partidas de todos los ports, `khorne-ports/MH4U`, para que una
+  app de sincronización la lleve entre tus PC y teléfonos. Antes se copia y se comprueba tu partida, con un respaldo;
+  si la carpeta ya tiene otra partida, se muestran las dos y eliges; si otro port ya la usa, el inicio lo ofrece.
+  **Sincronizar entre dispositivos** lo explica paso a paso
+- **La actualización desde la app** (1.2, solo la app oficial y la versión de PC oficial): mira
+  [Actualizar a una versión nueva](#actualizar-a-una-versión-nueva)
 
 ## ¿Qué tan bien anda?
 
@@ -357,6 +439,17 @@ MH4U
 cambies o quites un mod que cambia el código del juego, y cuando una versión nueva de la app diga que la librería es de otra
 versión.
 
+**Carpeta visible** (en la pantalla de creación): `Documents/MH4U`, o una carpeta que elijas, guarda las descargas del creador
+(`tools`: Python y Zig no se vuelven a bajar después de **Borrar las herramientas**, de reinstalar, o en otro teléfono
+con una copia de la carpeta), copias de los registros (`logs`) y las copias de tu partida (`backups`), en una carpeta
+que abre cualquier administrador de archivos (Android/data no se puede abrir en la mayoría de los teléfonos). Necesita
+acceso a todos los archivos (Android 11 o más nuevo) o el permiso de almacenamiento (Android 10 o más viejo); sin él todo
+queda en la carpeta de la app, como antes. El **Límite de calor** también está en esta pantalla.
+
+**Copias de tu partida:** en el primer arranque después de instalar o actualizar, y una vez por día mientras tu partida
+está en la carpeta propia de la app (desinstalar la borra), la app la copia a `backups` de la carpeta visible (sin
+acceso a ella, a `save_backups` de la app). Se guardan las últimas 5 de cada tipo.
+
 ### Paso 4: Instala
 
 1. Copia la carpeta `MH4U` completa a tu dispositivo, por ejemplo con un cable USB. Puede ir en cualquier lugar de la memoria
@@ -376,10 +469,22 @@ engranaje, **Sistema**, **Tu partida**, **Carpeta del juego**.
 
 ## Actualizar a una versión nueva
 
+Desde la 1.2 la app oficial se actualiza sola: cuando sale una versión nueva, la muestra al arrancar con su tamaño y **Ver
+cambios**, y **Actualizar** la descarga de Releases de esta página, la comprueba y la instala (engranaje, **Sistema**,
+**Buscar ahora** mira en el momento). Android te pide confirmar la instalación, y la primera vez que permitas a la app
+instalar apps ("Permitir de esta fuente", o "Confiar en esta fuente" en algunos teléfonos). Si Play Protect pregunta por
+la app, toca **Más detalles** y después **Instalar sin analizar** (o **Instalar de todos modos**, según el teléfono), o
+**Analizar app** si lo prefieres; si frenó la instalación, **Reintentar** en la pantalla de la app vuelve a preguntar sin
+descargar nada. Antes de instalar se guarda una copia de tu partida en la carpeta de copias. A mano:
+
 Descarga el APK nuevo desde [Releases](../../releases/latest) y ábrelo: se instala encima de la app que tienes. Tus
 partidas, ajustes, controles y carpeta del juego se mantienen. Si después la app dice que la librería es de otra versión,
 haz de nuevo el [paso 3](#paso-3-crea-el-código-del-juego) con el **Source code (zip)** de la versión nueva, y copia los dos
 archivos nuevos a la carpeta de tu teléfono. Las notas de cada versión dicen si la librería sigue sirviendo.
+
+**La 1.2 necesita una librería de código nueva, una sola vez** (por los colores **Por golpe** de los números de daño y un
+hilo del juego más liviano): después de instalarla, la app muestra la pantalla de la librería; toca **Crear en este
+teléfono** (o créala de nuevo en la PC, paso 3). Tu partida no se toca.
 
 ## Pasarte a la app oficial
 
@@ -426,6 +531,12 @@ por ti.
 - **Efectos:** apagados, no se dibujan los efectos de partículas del juego (golpes, chispas, fuego, alientos, polvo,
   lluvia): más rápido donde hay muchos, pero también desaparecen los efectos que avisan del ataque de un monstruo. Se
   aplica al momento.
+- **Pasto** (debajo de **Efectos**, activado como viene): apagado, no se dibujan los campos de pasto que cubren el suelo
+  en algunos mapas: más rápido ahí en un teléfono débil, y el suelo se ve pelado. Se aplica al momento.
+- **Mipmaps** (activado como viene): las texturas lejanas se dibujan con las copias más pequeñas que el juego trae de ellas,
+  con los filtros y el nivel de detalle del propio juego, como las dibuja la consola, así el suelo, las paredes y el pasto
+  lejanos no titilan al mover la cámara. Apagado: cada textura a su tamaño completo, como antes. Usa un poco más de
+  memoria. Se aplica al momento.
 - **Contador de FPS** (engranaje, **Gráficos y audio**, **Pantalla y HUD**): los cuadros por segundo y la temperatura del
   teléfono arriba de la pantalla; el editor del diseño lo mueve.
 - **Borrar la caché de shaders** (engranaje, **Gráficos y audio**, **Avanzado**): el próximo inicio borra los shaders que
@@ -564,10 +675,9 @@ acuerdo. Un truco que escribe en el código del juego no hace nada por sí solo 
 antemano: selecciónalo y elige **Hacer un mod de código**, activa ese mod en **Mods** y vuelve a crear tu librería de código con
 él activado (paso 3).
 
-**Comer y beber más rápido:** la app trae dos trucos, apagados, al final de la lista, como el port del MHGU. **Comer rapido
-siempre (beber x1.7, carne x1.8)** da el efecto de la habilidad Comer rápido sin tenerla; **Beber muy rapido (x2.5)** bebe
-todavía más rápido (la carne x1.8). Usa uno de los dos. Aceleran la animación, pero no dejan caminar mientras bebes. Al
-apagarlos, el efecto dura hasta la próxima misión.
+**Comer y beber más rápido** es una comodidad desde la 1.0.2.6 ([Comodidades](#comodidades)). Los dos trucos que las
+versiones anteriores ponían para eso al final de la lista se sacan de tus trucos, y si uno estaba activado, la comodidad
+queda activada igual.
 
 ### Packs de texturas HD
 
@@ -610,6 +720,14 @@ funcionan en el acto:
 - **B cancela el afilado:** B mientras afilas rueda y deja de afilar.
 - **Recompensas sin tiempo:** la pantalla de recompensas no tiene cuenta regresiva.
 
+Y dos más, como en el port del MHXX:
+
+- **Saltar escenas con A:** mientras se ve una escena del juego (de la historia, o al llegar a un lugar nuevo), A muestra
+  el resto en un momento; todo lo que pasa en ella sigue pasando, en orden. Viene activada.
+- **Comer y beber más rápido:** pociones, bebidas y carne tan rápido como con la habilidad Comer rápido, sin tenerla;
+  **Más rápido aún** acelera todavía más las bebidas. Igual no se puede caminar mientras bebes. Viene apagada; al
+  apagarla, se corta en el acto.
+
 La espera después de una misión ya se puede terminar antes: mantén ZL y ZR (engranaje, **Juego**, **Terminar la
 espera**), como hace con A y B el *Skip Quest End Timer* de jM5557.
 
@@ -647,8 +765,9 @@ jugadores, así que nadie escribe una dirección ni abre un puerto en el router.
 Solo juegan juntas copias de la misma región: EE. UU. con EE. UU., Europa con Europa (Monster Hunter 4G no tiene hubs).
 Conviene que todos tengan la misma versión de esta app.
 
-**Servidor de hubs** elige el servidor. El predeterminado, `hunterhubid-gu-hub.duckdns.org`, es el servidor de la comunidad
-que mantienen jugadores de MHGU (no este proyecto); el mismo servidor mantiene aparte los hubs de cada juego y región.
+**Servidor de hubs** elige el servidor. El predeterminado, `meoli.viewdns.net`, es un servidor de la comunidad que mantiene
+Klark231, un jugador (no este proyecto); mantiene aparte los hubs de cada juego y región. (El servidor de la comunidad del
+MHGU, `hunterhubid-gu-hub.duckdns.org`, solo lista los hubs del MHGU.)
 **Otro...** escribe otro (un nombre o una IP, y `:puerto` si no es el 39510) y **Ninguno** apaga los hubs. **Comprobar el
 servidor de hubs** dice si responde, cuánto tarda y cuántos hubs lista. Como cualquier servidor de internet, ve tu dirección
 IP; los demás jugadores no.
@@ -693,7 +812,8 @@ trabada allí puede desconectarlos.
 1. Engranaje, **Multijugador**: elige un **Apodo**.
 2. Entra a una sala, en **Entrar a una sala** de esa página:
    - **Salas públicas** muestra las salas de un lobby de la comunidad, `http://88.198.47.46:5000`, que mantienen jugadores
-     (no este proyecto); las de MH4U primero. Todos los de tu grupo tocan la misma sala para entrar (una vacía, así quedan
+     (no este proyecto): solo las de MH4U (las de otros juegos quedan afuera); **Buscar**, **Mostrar** y
+     las páginas encuentran una. Todos los de tu grupo tocan la misma sala para entrar (una vacía, así quedan
      solos).
    - O escribe su **Dirección de la sala** (y la **Contraseña**, si tiene) y toca **Entrar a la sala**.
    - O crea una en el teléfono, en **Crear una sala**. En la misma Wi-Fi, los demás tocan **Buscar en esta Wi-Fi**, en **Salas
@@ -712,6 +832,23 @@ Entra a la sala antes de ir al Gathering Hall. El chat de la sala es el chat **S
 **Lobby** elige otro lobby (**Otro...**) o ninguno (**Ninguno**); los lobbies que escribes y guardas quedan en su lista, el
 último primero (hasta 24), y la **×** a su lado lo quita. La primera vez que juegas en línea, un cartel dice a qué servidor
 se conecta la app: como cualquier servidor de internet, ve tu dirección IP.
+
+### Vida de los monstruos, misiones de la Caravana y monstruos chicos
+
+Tres opciones del MHGU para Android, en el engranaje, **Multijugador**:
+
+- **Vida de los monstruos:** la vida de los monstruos grandes en las misiones del Gathering Hall según la cantidad de
+  cazadores en la misión, un valor para 1, 2, 3 y 4 cazadores (x1.00 es la del juego, como viene). Se aplica desde la
+  próxima misión. En el Gathering Hall de otro se usan los valores de su anfitrión, así todos pelean contra el mismo
+  monstruo (quien juega con Azahar ve la vida del juego).
+- **Misiones de la Caravana en el Gathering Hall** (activado como viene): en el mostrador del Hall, L o R con las tarjetas
+  de misiones a la vista cambia a las misiones de la Caravana (de 1 a 3 estrellas en el mostrador de rango bajo, de 4 a 10
+  en el de rango alto), para jugarlas juntos; L o R otra vez, las del Hall. Una que tu partida no desbloqueó se ve, pero el
+  juego no te deja tomarla. Todos los que se unan necesitan esto activado. La vida de sus monstruos grandes: **Misiones de
+  la Caravana en el Hall** (x2.00 como viene, en la página **Vida de los monstruos**) y después el valor de los cazadores.
+- **Sincronizar monstruos chicos** (activado como viene): en una misión con otros, el primer cazador que llega a una zona
+  mueve sus monstruos chicos y los demás ven los mismos en los mismos lugares (el juego los mueve aparte en cada teléfono).
+  Todos lo necesitan activado.
 
 ### Chat y amigos
 
@@ -782,6 +919,18 @@ tus amigos. Usa **Alguien de este chat**, en la página del chat, o la fila del 
 **Contra el spam:** puedes mandar una línea cada 4 segundos en Global y General (hasta 5 por minuto), y cada segundo en Sala
 y con amigos; la misma línea dos veces en un minuto no se manda. Quien manda más de 6 líneas en 20 segundos queda silenciado
 en tu dispositivo por 5 minutos. Una línea tiene hasta 200 caracteres.
+
+- **Invitar desde el chat:** las opciones del chat (su engranaje) tienen **Invitar a esta sala**, y tus amigos entran
+  con un toque (**Entrar a esta sala** sale solo en las líneas de este juego). La ventana del chat cambia de tamaño desde
+  cualquiera de las dos esquinas de abajo, cada una del tamaño de un pulgar
+- **Una pregunta por los mods antes de jugar en línea** (engranaje, **Multijugador**, **Avisar de los mods**, activado
+  por defecto): una vez por sesión, antes de entrar o crear una sala o un hub, nombra los mods y trucos que tienes
+  activos, porque los demás cazadores ven lo que cambian: **Apagar los trucos y seguir**, **Seguir con ellos** o
+  **Cancelar**. Nunca te impide jugar en línea
+- **Salas públicas y hubs** (1.2): todas las salas y hubs de este juego, no solo 40, con **Buscar** (parte del nombre
+  de una sala o de su anfitrión), **Mostrar** (con lugar libre, sin contraseña) y páginas de 10 (**<** y **>**, o
+  izquierda y derecha en un mando). Las salas públicas vienen de un lobby de la comunidad, `http://88.198.47.46:5000`,
+  que mantienen jugadores (no este proyecto): solo aparecen las de MH4U (de América y de Europa)
 
 ## Samsung: Game Booster
 
@@ -870,6 +1019,14 @@ PC** ([paso 3 en PC](#paso-3-en-pc-crear-el-código-del-juego)). No hace falta n
 - **Una versión nueva:** como mucho una vez al día el programa le pregunta a GitHub cuál es la última versión (no se
   envía nada más) y te avisa al arrancar la próxima vez cuando hay una nueva; nunca descarga nada por su cuenta. **F1**,
   **Sistema**, **Buscar actualizaciones** lo apaga
+- **Las opciones de la 1.1 también en PC:** SGSR 1 en el **Filtro de escalado**, la resolución 3D hasta 200 % (bajo tu
+  responsabilidad: más GPU, una PC más caliente), la **Viñeta**, el **Tamaño del contador de FPS**, **Árbol de armas:
+  mostrar lo que sigue**, la pregunta por los mods, **Invitar a esta sala**, y los juegos de imágenes de botones por
+  nombre (varios archivos de una vez). El límite de calor, las copias de la partida y la carpeta visible son de Android
+- **La 1.2 también en PC:** la **Rueda de objetos** (G y el ratón), **Importar de otro juego** para los perfiles de
+  controles, **Usar khorne-ports (sincronizar)** en **Carpeta de partidas** (Mi unidad de Google Drive para PC,
+  OneDrive, Dropbox o una carpeta que elijas), la búsqueda y las páginas de las salas públicas y los hubs, y la
+  actualización desde el juego (**F1**, **Sistema**, **Buscar ahora**): mira [la actualización en PC](#actualizar-la-versión-de-pc)
 
 ### ¿Qué tal anda en PC?
 
@@ -956,7 +1113,8 @@ El zip trae una carpeta con los archivos del programa y nada del juego:
 - `zigcc.exe` y `builder_tools.zip`: lo que usa el creador del programa para armar el código del juego
 - `code_library_id.txt`: el id del código del juego que necesita esta versión. El `mh4u_code_native.id` de tu carpeta tiene
   que decir lo mismo
-- `cheats`: los trucos opcionales para comer y beber más rápido, que el programa suma a tus trucos, apagados
+- `cheats`: los dos trucos para comer y beber más rápido que las versiones anteriores sumaban a tus trucos; el programa
+  los vuelve a sacar (ahora lo hace la comodidad **Comer y beber más rápido**)
 - `licenses`: el aviso legal y las licencias, también en **F1**, **Créditos y licencias**, **Licencias**
 - `README.txt`: una guía corta
 
@@ -1056,6 +1214,11 @@ Los hubs por internet, las salas en tu red y el chat funcionan como en la app, c
 
 ### Actualizar la versión de PC
 
+Desde la 1.2 la versión de PC también se actualiza sola: la tarjeta de la versión nueva al arrancar, o **F1**, **Sistema**,
+**Buscar ahora**. **Actualizar** descarga su zip de Releases de esta página y comprueba su SHA-256; después el juego se
+cierra, `MH4U-updater.exe` pone los archivos nuevos (nunca tus partidas, ajustes, mods ni el código del juego; si algo
+falla, deja todo como estaba) y el juego se vuelve a abrir. A mano:
+
 1. Descomprime la versión nueva y copia sus archivos sobre los viejos. Tus ajustes y la carpeta que elegiste quedan, y tu
    partida queda de todas formas.
 2. Si la versión nueva necesita un código del juego nuevo, el juego dice "Esta mh4u_code_native.dll es de otra versión"
@@ -1139,6 +1302,7 @@ Titulares de derechos: abran un issue para ponerse en contacto.
   de zip y Discord Rich Presence) siguen a las del MHGU para PC.
 - El mod de una sola pantalla es de [jM5557](https://github.com/jM5557/mh4u-single-screen-mod), y no es parte de este
   proyecto.
+- Servidor de hubs predeterminado: meoli.viewdns.net, de Klark231.
 - Aportaron al desarrollo:
   - tabarong
   - Klark231
@@ -1176,9 +1340,13 @@ La versión de PC es el zip `MH4U-PC-<versión>.zip`, con su SHA-256 al lado en 
 revisar el tuyo, en un Símbolo del sistema: `certutil -hashfile MH4U-PC-<versión>.zip SHA256`, y compáralo con ese
 archivo.
 
-La app también te avisa cuando sale una versión nueva. Como mucho una vez al día le pregunta a GitHub cuál es la última
-versión de este repositorio (no se envía nada más, ni siquiera el modelo del teléfono), y al abrir el juego te ofrece abrir
-su página. Nunca descarga ni instala nada por su cuenta. Engranaje, **Sistema**, **Buscar actualizaciones** lo apaga.
+La app también te avisa cuando sale una versión nueva. Como mucho una vez al día le pregunta a GitHub por la última
+versión de este repositorio (no se envía nada más, ni siquiera el modelo del teléfono), y en el próximo inicio te avisa.
+Nunca descarga ni instala nada sin ti. Engranaje, **Sistema**, **Buscar actualizaciones** lo apaga. Desde la 1.2 la app
+oficial, y solo ella (firmada con esta clave), se actualiza sola: el APK sale solo de Releases de este repositorio, y antes
+de instalarlo comprueba su SHA-256 con el de la versión, su certificado (la huella de arriba), que sea esta misma app y que
+sea más nueva. Una copia firmada con otra clave sigue con el aviso que abre la página de la versión. La versión de PC
+oficial hace lo mismo con el SHA-256 de su zip, y `MH4U-updater.exe` pone los archivos nuevos.
 
 ## Licencia
 

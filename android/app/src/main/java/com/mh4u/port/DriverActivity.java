@@ -52,8 +52,6 @@ public class DriverActivity extends Activity {
     private static final String TAG = "MH4U";
     private static final int PICK = 1;
     private static final long MAX_BYTES = 256L * 1024 * 1024;  // (a driver's libraries: some tens of MB)
-    private static final int WINE = Color.rgb(38, 18, 14), CREAM = Color.rgb(240, 228, 200), GOLD = Color.rgb(226, 182, 92);
-    private static final int EDGE = Color.rgb(196, 150, 70);
 
     /** A reason the settings put in words (gpu_driver.h GpuDriverImport::error). */
     private static final class Refused extends IOException {
@@ -132,25 +130,25 @@ public class DriverActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(28), dp(16), dp(28), dp(18));
         GradientDrawable plate = new GradientDrawable();
-        plate.setColor(WINE);
-        plate.setStroke(dp(2), EDGE);
+        plate.setColor(Look.PAGE);
+        plate.setStroke(dp(2), Look.EDGE);
         plate.setCornerRadius(dp(6));
         box.setBackground(plate);
         TextView title = new TextView(this);
         title.setText(es ? "DRIVER DE GPU" : "GPU DRIVER");
-        title.setTextColor(GOLD);
+        title.setTextColor(Look.GOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
         View rule = new View(this);
-        rule.setBackgroundColor(EDGE);
+        rule.setBackgroundColor(Look.EDGE);
         LinearLayout.LayoutParams ruleSize = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
         ruleSize.setMargins(0, dp(10), 0, dp(12));
         box.addView(rule, ruleSize);
         TextView text = new TextView(this);
         text.setText(es ? "Instalando el driver…" : "Installing the driver…");
-        text.setTextColor(CREAM);
+        text.setTextColor(Look.TEXT);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         text.setGravity(Gravity.CENTER);
         box.addView(text);

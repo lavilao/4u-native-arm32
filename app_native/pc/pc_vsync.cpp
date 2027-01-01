@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -96,6 +97,65 @@ uint64_t NextVblank(ScanFn scan, const Display& d, uint64_t until) {
     }
 }
 
+// (fix1208) The refresh rate Windows (or Wine) has set for a monitor, in Hz: its display configuration's own fraction
+// (59.94 as 60000/1001), else its display settings' whole number (59 read as 59.94); 0 when neither says
+double MonitorRateHz(HMONITOR monitor) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof info;
+    if (!GetMonitorInfoW(monitor, &info)) return 0;
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) == ERROR_SUCCESS && np > 0) {
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(), nullptr) == ERROR_SUCCESS) {
+            for (UINT32 i = 0; i < np; ++i) {
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+                src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                src.header.size = sizeof src;
+                src.header.adapterId = paths[i].sourceInfo.adapterId;
+                src.header.id = paths[i].sourceInfo.id;
+                const DISPLAYCONFIG_RATIONAL r = paths[i].targetInfo.refreshRate;
+                if (DisplayConfigGetDeviceInfo(&src.header) == ERROR_SUCCESS && !wcscmp(src.viewGdiDeviceName, info.szDevice) &&
+                    r.Numerator > 0 && r.Denominator > 0)
+                    return static_cast<double>(r.Numerator) / r.Denominator;
+            }
+        }
+    }
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode;
+    if (!EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1) return 0;
+    const DWORD f = mode.dmDisplayFrequency;
+    return f == 59 || f == 29 || f == 119 || f == 143 ? (f + 1) * 1000.0 / 1001.0 : static_cast<double>(f);
+}
+
+// (fix1208) No scanline to read (Wine and Proton have no D3DKMTGetScanLine: a Steam Deck): the VBlank held to the display's
+// rate as the system gives it, its phase not measured (pacing.g_display_vsync_ns an instant of this thread's own, which gsp
+// FollowDisplay keeps it in step with): with VSync on, the game's 59.83 Hz against a 60 Hz display made a picture shown
+// twice every few seconds (35 to 68 frames over 25 ms a minute, a Steam Deck under Proton). What is left is the system's
+// rate against the panel's own, far closer. MH4U_VSYNC_NOMINAL=1: this way on Windows too (tests).
+void NominalSampler() {
+    uint64_t epoch = 0;
+    double said = -1;
+    for (;;) {
+        Sleep(1000);
+        if (!g_lock.load()) continue;  // (VSync off: pc_vsync_lock left the VBlank on its own clock)
+        const HWND hwnd = g_hwnd.load();
+        const HMONITOR monitor = hwnd != nullptr ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+        const double hz = monitor != nullptr ? MonitorRateHz(monitor) : 0;
+        if (hz < 23 || hz > 500) continue;
+        const uint64_t period = static_cast<uint64_t>(std::llround(1e9 / hz));
+        if (epoch == 0 || period != mh4n::pacing::g_display_period_ns.load(std::memory_order_relaxed)) epoch = mh4n::pacing::NowNs();
+        mh4n::pacing::g_display_period_ns.store(period, std::memory_order_relaxed);
+        mh4n::pacing::g_display_vsync_ns.store(epoch, std::memory_order_relaxed);
+        mh4n::pacing::g_vblank_lock_ns.store(g_lock.load() ? 0 : -1, std::memory_order_relaxed);
+        if (hz != said) {
+            said = hz;
+            std::fprintf(stderr, "[perf] the display's vsync not measured (no scanline to read: Wine or Proton?): the game's VBlank "
+                                 "at the display's own rate, %.3f Hz, with VSync on\n", hz);
+        }
+    }
+}
+
 void Sampler() {
     pc_perf_name_this_thread("mh4u-vsync");  // (above normal: its wake-up is the vsync's time; pc_perf.cpp)
     const HMODULE gdi = LoadLibraryW(L"gdi32.dll");
@@ -103,8 +163,11 @@ void Sampler() {
         reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromGdiDisplayName")));
     const auto scan = reinterpret_cast<ScanFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTGetScanLine")));
     const auto close = reinterpret_cast<CloseFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTCloseAdapter")));
-    if (open == nullptr || scan == nullptr) {
-        std::fprintf(stderr, "[perf] gdi32 has no D3DKMTGetScanLine: the game's VBlank keeps its own clock\n");
+    const char* nominal = std::getenv("MH4U_VSYNC_NOMINAL");
+    if (open == nullptr || scan == nullptr || (nominal != nullptr && std::string_view(nominal) == "1")) {
+        std::fprintf(stderr, "[perf] %s: the game's VBlank follows the display's rate as the system gives it\n",
+                     scan == nullptr ? "gdi32 has no D3DKMTGetScanLine" : "MH4U_VSYNC_NOMINAL=1");
+        NominalSampler();
         return;
     }
     constexpr DWORD kHighResolution = 0x00000002;  // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION

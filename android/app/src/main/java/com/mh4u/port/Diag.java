@@ -126,7 +126,8 @@ final class Diag {
                 StringWriter s = new StringWriter();
                 PrintWriter w = new PrintWriter(s);
                 w.println("Java crash, " + stamp(System.currentTimeMillis()) + ", " + versionName(app) + ", process "
-                          + processName(app) + ", thread \"" + thread.getName() + "\":");
+                          + processName(app) + ", thread \"" + thread.getName() + "\""
+                          + (sensorThreadBug(thread, error) ? " (Android's controller sensor thread: only it ended, the game went on)" : "") + ":");
                 error.printStackTrace(w);
                 w.flush();
                 File f = new File(AppHome.home(app), CRASH_FILE);
@@ -137,8 +138,22 @@ final class Diag {
                 Log.e(TAG, s.toString());
             } catch (Throwable ignored) {
             }
+            // (fix1208) Android's own input device sensor thread (a controller's gyro and accelerometer, which SDL asks
+            // for) dies when a controller goes away while it looks the device up: InputDeviceSensorManager reads
+            // InputDevice.getDevice(id), null by then, and the whole game closed with it (a player's XX, a PS4 pad).
+            // That thread only feeds the controllers' motion sensors: it is let end, noted above, and the game goes on.
+            if (sensorThreadBug(thread, error)) return;
             if (previous != null) previous.uncaughtException(thread, error);
         });
+    }
+
+    /** Android's InputDeviceSensorManager on its "SensorThread" reading a device that is gone (above). */
+    static boolean sensorThreadBug(Thread thread, Throwable error) {
+        if (!(error instanceof NullPointerException) || !"SensorThread".equals(thread.getName())) return false;
+        for (StackTraceElement e : error.getStackTrace()) {
+            if (e.getClassName().endsWith("InputDeviceSensorManager")) return true;
+        }
+        return false;
     }
 
     private static void noteVersion(Context c) {
@@ -831,6 +846,8 @@ final class Diag {
             if (imported.isFile()) section(out, imported, "the last save import", 0, 64 << 10);
             File built = new File(home, "builder_log.txt");  // (the phone builder's last run: its stages, heat and battery)
             if (built.isFile()) section(out, built, "the last code build", 64 << 10, 192 << 10);
+            File cutBuild = new File(home, "builder_log_prev.txt");  // (a build the app was closed in: BuilderService)
+            if (cutBuild.isFile()) section(out, cutBuild, "the code build before, cut with the app closed", 32 << 10, 64 << 10);
             List<String> sys = systemLog(c, 300, false);
             w(out, "\n===== the system log: this app's warnings and errors (logcat, the last " + sys.size() + ") =====\n");
             for (String l : sys) w(out, l + "\n");

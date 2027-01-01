@@ -77,7 +77,7 @@ public class ShortcutActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         page.addView(title);
         TextView intro = Look.text(this, es ? "Un acceso directo al juego en tu pantalla de inicio, con la imagen y el nombre que quieras."
-                                            : "A shortcut to the game on your home screen, with the picture and the name you want.", 14, Look.CREAM, false);
+                                            : "A shortcut to the game on your home screen, with the picture and the name you want.", 14, Look.TEXT, false);
         intro.setGravity(Gravity.CENTER);
         intro.setPadding(0, Look.dp(this, 2), 0, Look.dp(this, 10));
         page.addView(intro);
@@ -99,7 +99,7 @@ public class ShortcutActivity extends Activity {
         name.setSingleLine(true);
         name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(24)});
         name.setText(getApplicationInfo().loadLabel(getPackageManager()).toString());
-        name.setTextColor(Look.CREAM);
+        name.setTextColor(Look.TEXT);
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         name.setBackground(Look.plate(this, Look.PANEL, 6));
         name.setPadding(Look.dp(this, 10), Look.dp(this, 6), Look.dp(this, 10), Look.dp(this, 6));
@@ -110,7 +110,7 @@ public class ShortcutActivity extends Activity {
                   + "• La imagen queda en tu teléfono. Usa una que tengas derecho a usar."
                 : "• Your home screen asks you to confirm where it goes.\n"
                   + "• The app's own icon doesn't change. Doing it again changes the shortcut's picture.\n"
-                  + "• The picture stays on your phone. Use one you have the right to use.", 13, Look.CREAM, false);
+                  + "• The picture stays on your phone. Use one you have the right to use.", 13, Look.TEXT, false);
         how.setPadding(0, Look.dp(this, 8), 0, 0);
         how.setLineSpacing(Look.dp(this, 1), 1);
         right.addView(how);
@@ -121,7 +121,7 @@ public class ShortcutActivity extends Activity {
         scroll.addView(page);
         LinearLayout whole = new LinearLayout(this);
         whole.setOrientation(LinearLayout.VERTICAL);
-        whole.setBackgroundColor(Look.WINE);
+        whole.setBackgroundColor(Look.PAGE);
         whole.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         status = Look.text(this, "", 14, Look.GOLD, false);
         status.setGravity(Gravity.CENTER);

@@ -51,6 +51,7 @@
 #include "gpu/fragment/feature.h"
 #include "gpu/fragment/generator.h"
 #include "gpu/fragment/regs.h"
+#include "mh4n/render2.h"
 
 namespace mh4n::gpu::fragment {
 namespace {
@@ -310,6 +311,31 @@ rhi::SamplerDesc SamplerDescOf(const SamplerParams& params, const rhi::Capabilit
     desc.mip_lod_bias = 0.0f;  // the bias is a uniform added in the shader (tex_lod_bias)
     desc.max_anisotropy = 1.0f;
     return desc;
+}
+
+rhi::Result<const rhi::Sampler*> SamplerCache::GetRaw(const SamplerParams& wanted) {
+    static const bool on = Render2On("MH4N_RECENT_SAMPLERS");  // (render2; 0: the map searched every time)
+    if (!on) {
+        rhi::Result<std::shared_ptr<rhi::Sampler>> got = Get(wanted);
+        if (!got.ok()) return rhi::Error{got.error()};
+        return got->get();
+    }
+    for (size_t i = 0; i < recent_.size(); ++i) {
+        if (recent_[i].sampler != nullptr && recent_[i].params == wanted) {
+            const Recent hit = recent_[i];
+            for (size_t j = i; j > 0; --j) recent_[j] = recent_[j - 1];
+            recent_[0] = hit;
+            ++hits_;
+            return hit.sampler;
+        }
+    }
+    rhi::Result<std::shared_ptr<rhi::Sampler>> got = Get(wanted);
+    if (!got.ok()) {
+        return rhi::Error{got.error()};
+    }
+    for (size_t j = recent_.size() - 1; j > 0; --j) recent_[j] = recent_[j - 1];
+    recent_[0] = Recent{wanted, got->get()};
+    return got->get();
 }
 
 rhi::Result<std::shared_ptr<rhi::Sampler>> SamplerCache::Get(const SamplerParams& wanted) {

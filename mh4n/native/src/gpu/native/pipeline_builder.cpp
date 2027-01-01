@@ -31,7 +31,9 @@ double MsSince(std::chrono::steady_clock::time_point start) {
 
 // ---- the bytes of a vertex source: little-endian words, then the program and the swizzle table ----
 
-constexpr u64 kVertexSourceFormat = 1;
+// 2 (genperf): a program's words are the ones it reads (shader::ReachOf), not every word loaded: the lists of the keys
+// made before are let go (their ids name the same programs under other words)
+constexpr u64 kVertexSourceFormat = 2;
 
 void Put32(std::vector<u8>& out, u32 v) {
     for (u32 i = 0; i < 4; ++i) out.push_back(static_cast<u8>(v >> (8 * i)));

@@ -21,8 +21,6 @@ import java.util.Locale;
 
 /** Ajustes -> Licencias: los textos de assets/licenses, con los colores de las ventanas del juego. */
 public class LicensesActivity extends Activity {
-    private static final int WINE = Color.rgb(38, 18, 14), CREAM = Color.rgb(240, 228, 200);
-    private static final int GOLD = Color.rgb(226, 182, 92), BRONZE = Color.rgb(62, 38, 22), EDGE = Color.rgb(196, 150, 70);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -33,33 +31,29 @@ public class LicensesActivity extends Activity {
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(WINE);
+        page.setBackgroundColor(Look.PAGE);
         page.setPadding(pad * 2, pad, pad * 2, pad);
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText(es ? "LICENCIAS" : "LICENSES");
-        title.setTextColor(GOLD);
+        title.setTextColor(Look.GOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         Button close = new Button(this);
         close.setText(es ? "Cerrar" : "Close");
         close.setAllCaps(false);
-        close.setTextColor(CREAM);
-        GradientDrawable face = new GradientDrawable();
-        face.setColor(BRONZE);
-        face.setStroke(dp(2), EDGE);
-        face.setCornerRadius(dp(6));
-        close.setBackground(face);
+        close.setTextColor(Look.TEXT);
+        Look.dress(close, 6);
         close.setOnClickListener((View v) -> finish());
         top.addView(close);
         page.addView(top);
 
         TextView body = new TextView(this);
         body.setText(allTexts());
-        body.setTextColor(CREAM);
+        body.setTextColor(Look.TEXT);
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         body.setTypeface(Typeface.MONOSPACE);
         ScrollView scroll = new ScrollView(this);

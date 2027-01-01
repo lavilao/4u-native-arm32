@@ -28,7 +28,8 @@ set(MH4U_SHARED_SRC controls.cpp padmap.cpp ui.cpp touch.cpp town.cpp third_part
     app_live.cpp first_run.cpp chat_app.cpp cache_clear.cpp verify_files.cpp diag.cpp hunt_numbers.cpp hunt_bars.cpp
     quick_items.cpp)
 # (1.0.2: the Upscale filter's FSR 1, the Smithy's weapon tree, a control profile's .zip written for Export)
-list(APPEND MH4U_SHARED_SRC fsr1.cpp weapon_tree_ui.cpp weapon_tree_panel.cpp zipw.c)
+list(APPEND MH4U_SHARED_SRC fsr1.cpp vignette.cpp weapon_tree_ui.cpp weapon_tree_panel.cpp item_wheel_ui.cpp item_wheel_panel.cpp zipw.c
+     profile_port.cpp)  # (1.2: another port's control profile)
 set(MH4U_PC_SRC pc/pc_main.cpp pc/pc_launcher.cpp pc/pc_screens.cpp pc/pc_platform.cpp pc/pc_gl.cpp pc/pc_display.cpp
     pc/pc_hdr.cpp pc/pc_stats.c pc/pc_perf.cpp pc/pc_vsync.cpp pc/pc_input.cpp pc/MH4U.rc frame_gen.cpp)
 # (multiplayer on the PC: rooms on this network with Windows' sockets, Discord Rich Presence)
@@ -37,6 +38,21 @@ add_executable(MH4U WIN32 ${MH4U_SHARED_SRC} ${MH4U_PC_SRC})
 # the builder (pc_builder.cpp), the settings' files and folders (pc_files.cpp) and the .zip reader they share (unzip.c)
 # the error screen when the game crashes (pc_crash.cpp) and the update notice (pc_updates.cpp)
 target_sources(MH4U PRIVATE pc/pc_builder.cpp pc/pc_files.cpp pc/unzip.c pc/pc_crash.cpp pc/pc_updates.cpp)
+# (1.2) the in-app update (pc/pc_update.cpp) and its helper, MH4U-updater.exe (pc/update_helper.c, below). Only our
+# release build can update itself: MH_OFFICIAL_RELEASE=1 in the release's environment when it is configured (the public
+# scripts/build_pc.sh doesn't set it, so a build anyone else makes keeps the plain notice). MH_UPDATER_TEST=1: the test
+# build, whose updater asks a server on this PC (http://127.0.0.1:8765) instead of GitHub; never with the release's flag.
+# (Only the two files that read the flags get them: switching rebuilds just those.)
+target_sources(MH4U PRIVATE pc/pc_update.cpp)
+if("$ENV{MH_OFFICIAL_RELEASE}" STREQUAL "1" AND "$ENV{MH_UPDATER_TEST}" STREQUAL "1")
+  message(FATAL_ERROR "MH_UPDATER_TEST is a test build's: never with MH_OFFICIAL_RELEASE")
+elseif("$ENV{MH_OFFICIAL_RELEASE}" STREQUAL "1")
+  set_property(SOURCE pc/pc_update.cpp pc/pc_updates.cpp APPEND PROPERTY COMPILE_DEFINITIONS PC_OFFICIAL_BUILD=1)
+  message(STATUS "MH4U.exe: the release's build (it can update itself)")
+elseif("$ENV{MH_UPDATER_TEST}" STREQUAL "1")
+  set_property(SOURCE pc/pc_update.cpp pc/pc_updates.cpp APPEND PROPERTY COMPILE_DEFINITIONS PC_UPDATER_TEST=1)
+  message(STATUS "MH4U.exe: the UPDATER TEST build (its updater asks http://127.0.0.1:8765)")
+endif()
 # the port's chat (chat/, as the Android app's: its WebSocket through WinHTTP on Windows, chat_ws_win.cpp)
 set(CHAT_SRC chat/chat.cpp chat/chat_crypto.cpp chat/chat_json.cpp chat/chat_text.cpp chat/chat_overlay.cpp
              chat/chat_ws_android.cpp chat/chat_ws_win.cpp chat/chat_ws_none.cpp chat/chat_secp256k1.c)
@@ -77,3 +93,13 @@ add_executable(zigcc pc/zigcc.c)
 target_compile_definitions(zigcc PRIVATE UNICODE _UNICODE)
 target_link_options(zigcc PRIVATE -municode -static)
 set_target_properties(zigcc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# (1.2) MH4U-updater.exe, beside MH4U.exe: the in-app update's helper (pc/update_helper.c), which puts the new version's
+# files in once the program has closed and opens it again. A window-less program of its own, with nothing of the app in
+# it; MH4U.exe is built after it, so the build scripts' --target MH4U makes both
+add_executable(MH4U-updater WIN32 pc/update_helper.c pc/update_helper.rc)
+target_compile_definitions(MH4U-updater PRIVATE UNICODE _UNICODE)
+target_link_options(MH4U-updater PRIVATE -municode -static)
+target_link_libraries(MH4U-updater PRIVATE shell32)
+set_target_properties(MH4U-updater PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_dependencies(MH4U MH4U-updater)

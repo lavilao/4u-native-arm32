@@ -297,8 +297,12 @@ Result<void> Backend::ReadbackToGuest(const Image& image, Rect rect, PicaFormat 
     // a pass left attached at Submit is in plume's attachment layout until this barrier.
     targets::Acquire(recorder.impl(), img);
     targets::Normalize(recorder.impl(), img);
-    // The output buffer is reused: what an earlier readback's pass wrote to it is ordered before this pass's writes (the layer
-    // sees the host read of the earlier one only as a barrier on that submission, not as a dependency for this one).
+    // This barrier orders before the pass's dispatch (its texelFetch of the image, its writes of the output buffer) every
+    // earlier write: the image's (its draws, copies, clears: render4's image barriers, Normalize's above included, leave
+    // the compute stage out of their destination, so this is the one dependency between them and this pass's reads, and
+    // it also orders Normalize's transition before them, by its source of every command) and the output buffer's (it is
+    // reused: what an earlier readback's pass wrote to it; the layer sees the host read of the earlier one only as a
+    // barrier on that submission, not as a dependency for this one). Do not narrow its source or its access masks.
     VkMemoryBarrier reuse = {};
     reuse.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     reuse.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;

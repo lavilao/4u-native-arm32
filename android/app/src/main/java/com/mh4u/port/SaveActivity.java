@@ -58,9 +58,6 @@ import java.util.Map;
 public class SaveActivity extends Activity {
     static final String EXTRA_EXPORT = "export";
     private static final int PICK_FOLDER = 1;
-    private static final int WINE = Color.rgb(38, 18, 14), PANEL = Color.rgb(26, 12, 9), CREAM = Color.rgb(240, 228, 200);
-    private static final int GOLD = Color.rgb(226, 182, 92), BRONZE = Color.rgb(62, 38, 22), EDGE = Color.rgb(196, 150, 70);
-    private static final int ALERT = Color.rgb(255, 150, 120);
     private static final String ZEROS = "00000000000000000000000000000000";
     private static final String[] SAVE_FILES = {"system", "user1", "user2", "user3"};
     // the save archive's format record (FormatSaveData's values for MH4U, the same in Citra, Azahar and here)
@@ -174,7 +171,7 @@ public class SaveActivity extends Activity {
     private GradientDrawable plate(int fill, int r) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setStroke(dp(2), EDGE);
+        d.setStroke(dp(2), Look.EDGE);
         d.setCornerRadius(dp(r));
         return d;
     }
@@ -182,10 +179,10 @@ public class SaveActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(main ? GOLD : CREAM);
+        b.setTextColor(main ? Look.GOLD : Look.TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         if (main) b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(plate(BRONZE, 6));
+        Look.dress(b, 6);
         b.setPadding(dp(18), 0, dp(18), 0);
         return b;
     }
@@ -198,9 +195,9 @@ public class SaveActivity extends Activity {
         game = SaveFolder.gameTitle(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(plate(PANEL, 8));
+        box.setBackground(plate(Look.PANEL, 8));
         box.setPadding(dp(16), dp(12), dp(16), dp(12));
-        TextView title = text(export ? (es ? "EXPORTAR PARTIDA" : "EXPORT SAVE") : (es ? "IMPORTAR PARTIDA" : "IMPORT SAVE"), 19, GOLD, true);
+        TextView title = text(export ? (es ? "EXPORTAR PARTIDA" : "EXPORT SAVE") : (es ? "IMPORTAR PARTIDA" : "IMPORT SAVE"), 19, Look.GOLD, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
         TextView intro = text(export
@@ -208,13 +205,13 @@ public class SaveActivity extends Activity {
                       : "Choose a folder and a new one is made there, \"MH4U save\" with the date, with the save (and the guild cards, event quests and the Palico) as Azahar and Citra use it. It copies what you last saved in the game.")
                 : (es ? "Elige de dónde traer la partida. La actual queda guardada en save_backups antes de reemplazarla."
                       : "Choose where to bring the save from. The current one is kept in save_backups before it is replaced."),
-                14, CREAM, false);
+                14, Look.TEXT, false);
         intro.setPadding(0, dp(6), 0, dp(8));
         box.addView(intro);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         box.addView(list);
-        status = text("", 14, GOLD, false);
+        status = text("", 14, Look.GOLD, false);
         status.setPadding(0, dp(8), 0, dp(4));
         box.addView(status);
         Button back = button(es ? "Volver" : "Back", false);
@@ -226,12 +223,12 @@ public class SaveActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setGravity(Gravity.CENTER);
-        page.setBackgroundColor(WINE);
+        page.setBackgroundColor(Look.PAGE);
         page.setPadding(dp(32), dp(16), dp(32), dp(16));
         int room = getResources().getDisplayMetrics().widthPixels - dp(64);
         page.addView(box, new LinearLayout.LayoutParams(Math.min(dp(620), room), LinearLayout.LayoutParams.WRAP_CONTENT));
         scroll.addView(page);
-        scroll.setBackgroundColor(WINE);
+        scroll.setBackgroundColor(Look.PAGE);
         setContentView(scroll);
 
         if (export) {
@@ -660,7 +657,7 @@ public class SaveActivity extends Activity {
         AppHome.writeText(new File(staged, "from.txt"), where);
         writeBytes(new File(staged, "ready"), new byte[0]);
         record(this, false, "staged:" + names + (s.ext != null ? " + extdata" : ""));
-        status.setTextColor(GOLD);
+        status.setTextColor(Look.GOLD);
         status.setText(es ? "Listo. El juego se reinicia y carga la partida." : "Done. The game restarts and loads the save.");
         list.removeAllViews();
         // the game may hold the old save in memory and write it at any moment: it is replaced before it starts again.
@@ -681,7 +678,7 @@ public class SaveActivity extends Activity {
     }
 
     private void say(String text, boolean bad) {
-        status.setTextColor(bad ? ALERT : GOLD);
+        status.setTextColor(bad ? Look.ALERT : Look.GOLD);
         status.setText(text);
     }
 

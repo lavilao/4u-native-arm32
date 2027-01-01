@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 
 #include "gpu/backend/targets/impl.h"
+#include "mh4n/render2.h"
 
 namespace mh4n::gpu::rhi {
 
@@ -51,6 +52,14 @@ Result<void> PrepareUse(Image::Impl& image) {
     Backend::Impl& backend = *image.backend;
     const std::thread::id thread = std::this_thread::get_id();
     Recorder::Impl* recorder = OpenRecorder(backend, thread);
+    // (render2) An image this recorder took already (Acquire: its owner settled, a hand-over taken), in GENERAL with no
+    // write since its last barrier and not an attachment of the recorder's pass: nothing more is owed, without the owner
+    // lock twice and Acquire's and Normalize's work (every image of every texture set bound by every draw).
+    static const bool fast = Render2On("MH4N_PREPARED_FAST");  // (render2; 0: the whole way every time, as before)
+    if (fast && recorder != nullptr && image.touched_mark == Data(*recorder).mark && image.open_pass_in != recorder &&
+        !image.dirty && image.vulkan()->textureLayout == ::plume::RenderTextureLayout::GENERAL) {
+        return Result<void>{};
+    }
     if (image.open_pass_in != nullptr && image.open_pass_in == recorder) {
         if (recorder->in_pass) {
             return Error{"the image is an attachment of the open pass: sample the twin FeedbackCopy returns"};

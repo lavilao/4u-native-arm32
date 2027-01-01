@@ -35,6 +35,11 @@
 // efficient cores, which a tight frame cannot afford, but which is most of a phone's heat when frames leave time over.
 // So it goes by what the frames need: on after EASY_RUNS seconds or so of frames using under half the target, off at once
 // when they near it (MH4U_ADPF_EFFICIENT=0: never).
+// v11 (B8: the suggestion "Extended heat limits", a handheld with a fan): the high heat limit (heat_limit.txt "high", the
+// settings' Heat limit: perf_hint_set_heat_limit) keeps the frames before the heat: never the efficient cores, and the
+// target at HIGH_HEAT_PCT of the period instead of 70 % (the clocks raised sooner), unless MH4U_ADPF_TARGET says.
+// 1.2 (No limit, "none": the player's own risk): the same with the target at NO_LIMIT_PCT, so the app eases off for no
+// heat of its own (the phone's own thermal limits, the system's and the maker's, still apply).
 #define _GNU_SOURCE
 #include <android/api-level.h>
 #include <dirent.h>
@@ -190,11 +195,19 @@ static _Atomic int unavailable;                      // there will be none: MH4U
 static bool making;      // the maker has been started
 static int64_t target_ns;
 static int pct = 70, log_on = -1;
+#define HIGH_HEAT_PCT 55  // (v11) the high heat limit's target: the clocks raised sooner (MH4U_ADPF_TARGET's lower)
+#define NO_LIMIT_PCT 40   // (1.2) No limit's: sooner still
+static _Atomic int heat_limit;  // (v11, 1.2) perf_hint_set_heat_limit: 0 normal, 1 high, 2 none
+static bool pct_given;         // MH4U_ADPF_TARGET said it
 static struct { int n; int32_t tids[MAX_THREADS]; char list[200]; } mk;  // the maker's threads (set before it starts)
 
 static int64_t frame_target(void) {
     float fps = config_live_fps();
     if (!(fps >= 1.0f)) fps = 60.0f;  // (the settings not read yet)
+    if (!pct_given) {
+        const int limit = atomic_load_explicit(&heat_limit, memory_order_relaxed);
+        pct = limit == 2 ? NO_LIMIT_PCT : limit == 1 ? HIGH_HEAT_PCT : 70;
+    }
     return (int64_t)(1e9 / fps * pct / 100.0);
 }
 
@@ -304,6 +317,16 @@ static void efficiency_follow(APerformanceHintSession *s, int64_t work) {
         off = !fn.prefer_efficiency || (e && !strcmp(e, "0"));
     }
     if (off) return;
+    if (atomic_load_explicit(&heat_limit, memory_order_relaxed)) {  // (v11, 1.2: high or none, never the efficient cores;
+                                                                    // back from them at once)
+        frames = easy_runs = 0, sum = longest = 0;
+        if (efficient) {
+            efficient = false;
+            if (s) fn.prefer_efficiency(s, false);
+            LOG("[perf] efficient cores off (the heat limit, high or none)\n");
+        }
+        return;
+    }
     sum += work, longest = work > longest ? work : longest;
     if (++frames < EASY_FRAMES) return;
     int64_t avg = sum / frames, target = target_ns * 100 / pct;  // (the frame period: the session's target is a share of it)
@@ -601,6 +624,8 @@ static unsigned long long perf_prev_ticks, perf_prev_majflt;
 
 // utime + stime and majflt of a /proc stat file ("pid (comm) state ...": comm may hold spaces and parentheses, so the
 // fields are counted from the last ')'); `name`: comm, at most 15 bytes. false: unreadable.
+int mh4n_guest_last_call(unsigned *lr, unsigned *thread_id);  // (the runtime's: memory/fault.cpp)
+
 static bool perf_stat(const char *path, char name[16], unsigned long long *ticks, unsigned long long *majflt) {
     char buf[512];
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -675,6 +700,23 @@ static void perf_watch(void) {
             len += snprintf(line + len, sizeof line - (size_t)len, "%s %s%s %.2f", shown == 0 ? ":" : ",", by_name[best].name,
                             count, by_name[best].ticks / hz / secs);
             by_name[best].threads = 0;  // (shown)
+        }
+        // (fix1208: a minute with no game frame while the game's thread was busy - a Moto G9 in a room, a minute at 0 FPS
+        // with mh4u-game at 99 % - says where the game's guest thread is: its LR at the last call boundary, five times
+        // 20 ms apart, so a log tells a loop from a wait)
+        double game_busy = 0;
+        for (int k = 0; k < names; k++) {
+            const size_t l = strlen(by_name[k].name);
+            if (l >= 5 && strcmp(by_name[k].name + l - 5, "-game") == 0) game_busy = by_name[k].ticks / hz / secs;
+        }
+        if (frames == perf_prev_frames && game_busy > 0.5 && len < (int)sizeof line - 80) {
+            len += snprintf(line + len, sizeof line - (size_t)len, "; no frame: the game's guest thread at");
+            for (int s = 0; s < 5; s++) {
+                unsigned lr = 0, tid = 0;
+                if (s) usleep(20000);
+                if (mh4n_guest_last_call(&lr, &tid))
+                    len += snprintf(line + len, sizeof line - (size_t)len, " %u:%08x", tid, lr);
+            }
         }
         char phone[192], intervals[160];
         perf_phone_state(phone, sizeof phone);
@@ -785,7 +827,7 @@ void perf_hint_frame(void) {
         const char *e = getenv("MH4U_ADPF_LOG");
         log_on = e && *e && strcmp(e, "0") != 0;
         e = getenv("MH4U_ADPF_TARGET");
-        if (e && atoi(e) > 0) pct = atoi(e) < 25 ? 25 : atoi(e) > 400 ? 400 : atoi(e);
+        if (e && atoi(e) > 0) pct = atoi(e) < 25 ? 25 : atoi(e) > 400 ? 400 : atoi(e), pct_given = true;
         e = getenv("MH4U_ADPF");
         if (e && !strcmp(e, "0")) {
             LOG("[perf] ADPF off (MH4U_ADPF=0)\n");
@@ -849,4 +891,15 @@ void perf_hint_frame(void) {
         if (work) fn.report(s, (int64_t)work);
     }
     if (log_on) log_frame(work, s != NULL);
+}
+
+// (v11, B8; 1.2) the settings' Heat limit (heat_limit.txt): high, a device with a fan, keeps the frames before the heat;
+// none, No limit, eases off for no heat at all (the player's own risk)
+void perf_hint_set_heat_limit(int level) {
+    level = level == 2 ? 2 : level == 1 ? 1 : 0;
+    if (atomic_exchange_explicit(&heat_limit, level, memory_order_relaxed) != level)
+        LOG("[perf] heat limit %s\n",
+            level == 2 ? "none (No limit, the player's own risk): no efficient cores, the clocks raised soonest; the "
+                         "system's and the maker's own thermal limits still apply"
+            : level == 1 ? "high (a device with a fan): no efficient cores, the clocks raised sooner" : "normal");
 }

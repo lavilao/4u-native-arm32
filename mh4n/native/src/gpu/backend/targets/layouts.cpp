@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include "gpu/backend/targets/impl.h"
+#include "mh4n/render2.h"
 
 namespace mh4n::gpu::rhi::targets {
 
@@ -15,13 +16,16 @@ using ::plume::RenderTextureLayout;
 
 namespace {
 
-// The image barriers wait only with the stages that touch images: fragment shading, the attachments, transfers,
-// compute (and the host). No vertex stage reads an image here (the PICA's vertex programs sample nothing), so the
-// vertex and tiling work of the passes after a barrier may run while the fragment work before it finishes, which a
-// tile-based GPU does in a queue of its own (on Mali the vertex/tiler and fragment jobs overlap). plume's barrier call
-// makes the vertex stages wait too (its stage sets name every graphics stage), so these barriers are recorded here,
-// with plume's own layout and stage bookkeeping. MH4N_IMAGE_BARRIERS=full: plume's full barriers, as before (a
-// measurement aid).
+// The image barriers make wait only the stages that touch images after them: fragment shading, the attachments,
+// transfers and the host (render4: not compute, which only the readback's pass uses on an image, after a barrier of its
+// own; ImageStages). Their sources are every stage the images' last barriers named, compute included. No vertex stage
+// reads an image here (the PICA's vertex programs sample nothing), so the vertex and tiling work of the passes after a
+// barrier may run while the fragment work before it finishes, which a tile-based GPU does in a queue of its own (on Mali
+// the vertex/tiler and fragment jobs overlap). plume's barrier call makes the vertex stages wait too (its stage sets name
+// every graphics stage), so these barriers are recorded here, with plume's own layout and stage bookkeeping.
+// MH4N_IMAGE_BARRIERS=full: plume's full barriers for the transitions (a measurement aid); the attachmentless pass's
+// barrier still leaves compute out of its destination unless MH4N_IMAGE_COMPUTE=1 too, so "everything as before render2's
+// narrow barriers" is both.
 bool NarrowImageBarriers() {
     static const bool narrow = [] {
         const char* v = std::getenv("MH4N_IMAGE_BARRIERS");
@@ -60,10 +64,19 @@ VkPipelineStageFlags VkStagesOf(::plume::RenderBarrierStages stages, bool geomet
     return flags;
 }
 
-constexpr VkPipelineStageFlags kImageStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
-                                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                              VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT;
+// (render4) The compute stage is not among them (core::ImageBarrierComputeStage: MH4N_IMAGE_COMPUTE=1 puts it back, an A/B
+// aid): no compute shader of the renderer reads or writes one of its images (the pull draws' passes read and write
+// buffers), and the one that does, the readback's, orders the image's earlier writes and this transition before its
+// dispatch with a barrier of its own (readback.cpp). With the compute stage in, each image barrier made the next compute
+// work wait for the fragment work before it: the next recording's pull-draw passes (its prelude) waited for the frame's
+// last post-processing pass, and that recording's draws for those passes, so on a tiler the next frame's vertex and
+// tiling work could not run beside the post-processing's fragment work.
+VkPipelineStageFlags ImageStages() {
+    return VkPipelineStageFlags{VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT} |
+           core::ImageBarrierComputeStage();
+}
 
 // One barrier for `images` into `layout`: the source is what plume's would be (every stage the textures' last barriers
 // named), the destination the stages that touch images. The textures keep plume's bookkeeping: their layout, and ALL as
@@ -102,7 +115,7 @@ void ImageBarrier(Recorder::Impl& recorder, std::span<Image::Impl* const> images
         image->dirty = false;
     }
     if (barriers.empty()) return;
-    vkCmdPipelineBarrier(list->vk, source, kImageStages, 0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(barriers.size()),
+    vkCmdPipelineBarrier(list->vk, source, ImageStages(), 0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(barriers.size()),
                          barriers.data());
 }
 
@@ -189,11 +202,14 @@ void Acquire(Recorder::Impl& recorder, Image::Impl& image) {
             }
         });
     }
-    const bool known = std::any_of(data.touched.begin(), data.touched.end(),
-                                   [&](const TouchedImage& t) { return t.image == &image; });
+    static const bool marks = Render2On("MH4N_TOUCHED_MARKS");  // (render2; 0: looked for in the list, as before)
+    const bool known = marks ? image.touched_mark == data.mark
+                             : std::any_of(data.touched.begin(), data.touched.end(),
+                                           [&](const TouchedImage& t) { return t.image == &image; });
     if (!known) {
         ::plume::VulkanTexture* texture = image.vulkan();
         data.touched.push_back(TouchedImage{&image, texture->textureLayout, texture->barrierStages, image.dirty});
+        image.touched_mark = data.mark;
     }
 
     // The owner rule, clause 1 and the receiving half of clause 2.

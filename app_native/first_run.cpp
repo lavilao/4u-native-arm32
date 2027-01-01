@@ -26,6 +26,7 @@
 
 namespace {
 uint32_t g_gpu_api = 0;  // (the GPU's Vulkan version, VulkanGpuName fills it)
+uint32_t g_gpu_driver = 0;  // (and its driver's version: a Qualcomm's is 512.<the GL string's V@ number>.<patch>)
 uint32_t g_gpu_max_image = 0;  // (and the largest 2D image and framebuffer side it allows)
 
 // The first line of the mh4u.ini the app writes, and how it starts (first_run_fill fills only such a file)
@@ -71,6 +72,7 @@ std::string VulkanGpuName() {
                 properties(devices[0], &p);
                 name = p.deviceName;
                 g_gpu_api = p.apiVersion;
+                g_gpu_driver = p.driverVersion;
                 g_gpu_max_image = std::min({p.limits.maxImageDimension2D, p.limits.maxFramebufferWidth,
                                             p.limits.maxFramebufferHeight});
             }
@@ -243,6 +245,7 @@ struct GpuProbe {
     std::string name;
     uint32_t api = 0;
     uint32_t max_image = 0;
+    uint32_t driver = 0;
 };
 const GpuProbe& Probe() {
     static const GpuProbe probe = [] {
@@ -250,6 +253,9 @@ const GpuProbe& Probe() {
         p.name = VulkanGpuName();
         p.api = g_gpu_api;
         p.max_image = g_gpu_max_image;
+        p.driver = g_gpu_driver;
+        // (a test run: MH4U_GPU_DRIVER=615 stands in for a Qualcomm driver V@0615)
+        if (const char* d = std::getenv("MH4U_GPU_DRIVER"); d != nullptr && std::atoi(d) > 0) p.driver = (512u << 22) | (static_cast<uint32_t>(std::atoi(d)) << 12);
         if (const char* name = std::getenv("MH4U_GPU_NAME"); name != nullptr && *name != 0) p.name = EnvGpuName(name);
         if (const char* max = std::getenv("MH4U_GPU_MAX_IMAGE"); max != nullptr && std::atoi(max) > 0) {
             p.max_image = static_cast<uint32_t>(std::atoi(max));
@@ -266,6 +272,10 @@ const GpuProbe& Probe() {
 
 std::string first_run_gpu_name() { return Probe().name; }
 uint32_t first_run_gpu_api() { return Probe().api; }
+int first_run_qualcomm_driver() {
+    const uint32_t d = Probe().driver;
+    return (d >> 22) == 512u ? static_cast<int>((d >> 12) & 0x3FFu) : 0;
+}
 uint32_t first_run_gpu_max_image() { return Probe().max_image; }
 
 int gpu_scale_limit() {
@@ -276,11 +286,15 @@ int gpu_scale_limit() {
 bool adreno_fix_applies() {
     const GpuProbe& p = Probe();
     if (p.name.find("Adreno") == std::string::npos || p.api == 0) return false;
-    // (from 1.1.128 on, the Adreno GPUs seen drawing bands below 3x: the 619's 2023 driver, first_run.h)
-    static const int kBandsFrom128[] = {619};
+    // (from 1.1.128 on, the Adreno GPUs seen drawing bands below 3x: the 619's 2023 driver and the 618's;
+    // the 610's losing the device below 3x, first_run.h)
+    static const int kBandsFrom128[] = {610, 618, 619};
     const int number = NumberAfter(p.name, "adreno");
     const bool bands = std::find(std::begin(kBandsFrom128), std::end(kBandsFrom128), number) != std::end(kBandsFrom128);
     if (p.api >= VK_MAKE_API_VERSION(0, 1, 1, 128) && !(bands && p.api < VK_MAKE_API_VERSION(0, 1, 2, 0))) return false;
+    // (1.1: the 610's lost devices all came on its V@0502 drivers, 2020-2023; on V@0615 (2024-2025: a Redmi 15, an A05s) it
+    // drew at 2x with no loss and the floor only cost it FPS, 30 to 20 (Discord 1580687041539350719): its floor, from V@0600 down)
+    if (number == 610 && first_run_qualcomm_driver() >= 600) return false;
     // (a driver of the player's own, chosen for this start, is another driver: what was measured is the system's)
     return gpu_driver_status().chosen.empty();
 }

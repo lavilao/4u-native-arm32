@@ -9,6 +9,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -61,6 +62,19 @@ struct DecompileResult {
     // read as the interpreter's quirk; in an unflagged program it is a translator bug until shown otherwise.
     bool differs_from_interpreter = false;
 };
+
+// (genperf) The words of the program memory a program reads from `main_offset` (the analysis's walk of every path, and
+// each subroutine's range from its start up to an END, as the generator compiles them) and the operand descriptors
+// those words name: DecompileProgram reads nothing past them, so a translation of the first `words` words and
+// `swizzle` descriptors is the same as one of the whole memory. The game loads its programs over each other from word
+// 0: the words a longer program left past a shorter one's end are not part of the shorter one (vertex_shader.cpp's
+// MakeVertexShaderConfig keys a program by these words only). nullopt when the analysis refuses the program (its
+// translation fails as well).
+struct ProgramReach {
+    u32 words = 0;    // one more than the highest word read
+    u32 swizzle = 0;  // one more than the highest operand descriptor named
+};
+std::optional<ProgramReach> ReachOf(std::span<const u32> program, u32 main_offset);
 
 // `input_reg(i)` names the GLSL expression of input register i (and marks it used), `output_reg(i)`
 // the one of output register i, or "" when the register has no output attribute (writes are

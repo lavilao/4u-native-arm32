@@ -48,6 +48,14 @@ constexpr u32 kFramePage = 0x01057000;  // holds kFrameCounterAddress
 // the panel manager); mapped as zeros, so every pointer the hooks follow is null.
 constexpr u32 kGamePagesBase = 0x01057000;
 constexpr u32 kGamePagesSize = 0x00049000;
+// The rest of the game's data and statics around them, which the per-frame features read too (the effect classes' vtables
+// from 0x00e5d8dc, the rewards screen 0x00ef32b4, the software keyboard 0x0104deb4, the hooks' statics up to 0x0110d008):
+// mapped as zeros as well, so a frame reads nulls and "another version of the game" instead of unmapped memory (every case
+// that ran a frame stopped at "bad guest memory access", read at 0x00e6b9c0, then the next of these).
+constexpr u32 kDataBelowBase = 0x00d00000;
+constexpr u32 kDataBelowSize = kGamePagesBase - kDataBelowBase;
+constexpr u32 kDataAboveBase = kGamePagesBase + kGamePagesSize;
+constexpr u32 kDataAboveSize = 0x01110000 - kDataAboveBase;
 // hooks.cpp's table entry for sMhMain::frame (config/hooks.txt): the hook that sets the refresh rate.
 constexpr u32 kFrameHookAddress = 0x00af5250;
 
@@ -214,6 +222,8 @@ struct HookRun {
         REQUIRE(f.runtime->Prepare(Parse(args), {Phase::Devices, Phase::Services}));
         REQUIRE(IsSuccess(f.runtime->Memory().Map(kGamePagesBase, kGamePagesSize, MemPerm::ReadWrite,
                                                   MemState::Private)));
+        REQUIRE(IsSuccess(f.runtime->Memory().Map(kDataBelowBase, kDataBelowSize, MemPerm::ReadWrite, MemState::Private)));
+        REQUIRE(IsSuccess(f.runtime->Memory().Map(kDataAboveBase, kDataAboveSize, MemPerm::ReadWrite, MemState::Private)));
         info.hook_count = 1;
         info.set_hook = FakeSetHook;
         ctx.mem = f.runtime->Memory().Base();
@@ -469,22 +479,27 @@ TEST_CASE("platform: aspect_ratio is the host option the hooks read and set") {
     CHECK(defaults.GetOption("aspect_ratio") == "default");
 }
 
-TEST_CASE("platform: network sync is local only and the end-skip vote is always agreed") {
+TEST_CASE("platform: network sync is local only and the end-skip vote is agreed with no room") {
     Fixture f;
     REQUIRE(f.runtime->Prepare(Parse({}), {}));
     platform::NativePlatform p(*f.runtime, "", {});
     std::vector<std::string> log;
-    p.InstallNetSync(Port::NetSyncMode::Session, 0.0, log);  // the default: no line
-    CHECK(log.empty());
-    p.InstallNetSync(Port::NetSyncMode::Session, 200.0, log);  // the default slack: no line
-    CHECK(log.empty());
+    // (1.0.2's net sync: Session, the default, says that a port console that stalls is waited for; the default slack has
+    // no line of its own)
+    const std::vector<std::string> on = {"net sync on: a port console that stalls is waited for"};
+    p.InstallNetSync(Port::NetSyncMode::Session, 0.0, log);
+    CHECK(log == on);
+    log.clear();
+    p.InstallNetSync(Port::NetSyncMode::Session, 200.0, log);
+    CHECK(log == on);
+    log.clear();
     // The lines the Azahar build writes for the same options (the port's netsync.cpp).
     p.InstallNetSync(Port::NetSyncMode::Off, 0.0, log);
     p.InstallNetSync(Port::NetSyncMode::All, 350.0, log);
     CHECK(log == std::vector<std::string>{"net sync off", "net sync with every port console in the room",
                                           "net sync slack 350 ms"});
 
-    CHECK(p.EndSkipAgreed());  // before any vote: no room, no peers
+    CHECK(p.EndSkipAgreed());  // before any vote: no room, no peers (in a room: every peer's vote, netsync_test)
     p.VoteEndSkip(true);
     CHECK(p.EndSkipVote());
     CHECK(p.EndSkipAgreed());
@@ -824,6 +839,22 @@ TEST_CASE("D45: UserDir of a folder with non-ASCII characters is its short name 
     }
     // a system whose ANSI paths are UTF-8 (no short-name call) gets the folder unchanged
     CHECK(platform::ResolveUserDir("/home/" + kUnicodeName + "/", {}) == "/home/" + kUnicodeName + "/");
+}
+
+TEST_CASE("D45: a program whose ANSI code page is UTF-8 hands the hooks its non-ASCII folder as it is") {
+    // MH4U.exe's manifest sets activeCodePage UTF-8: its narrow paths are UTF-8, so no short name is asked
+    // for (a volume with 8.3 names off would otherwise leave the hooks without mh4u.ini)
+    CHECK_FALSE(static_cast<bool>(platform::ShortPathFunctionFor(65001)));
+    const std::string folder = "D:\\Juegos\\" + kUnicodeName + "\\";
+    std::string warning;
+    CHECK(platform::ResolveUserDir(folder, platform::ShortPathFunctionFor(65001), &warning) == folder);
+    CHECK(warning.empty());
+#if defined(_WIN32)
+    // another code page (a program without that manifest, as the runner) still asks Windows for the short name
+    CHECK(static_cast<bool>(platform::ShortPathFunctionFor(1252)));
+#else
+    CHECK_FALSE(static_cast<bool>(platform::ShortPathFunctionFor(1252)));
+#endif
 }
 
 TEST_CASE("D45: UserDir of a folder with non-ASCII characters and no short name is the placeholder, with a reason") {

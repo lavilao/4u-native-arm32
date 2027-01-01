@@ -111,6 +111,22 @@ void chat_share_room_row(std::vector<Row>& r, const rooms::Status& st) {
                        "con la que entran con un toque. Una sala en este teléfono se alcanza desde internet solo con su puerto "
                        "redirigido a él.");
 }
+// (1.1) From the chat itself: invite to the room this phone is in - the same line as Multiplayer's Share this room in the
+// chat, which a friend online, General or Global join with one tap. In a hub, or in no room one can share: why not
+bool in_room_now();
+void chat_invite_row(std::vector<Row>& r) {
+    const rooms::Status st = rooms::GetStatus();
+    if (in_room_now() && !net_in_hub() && (!st.hosting || net_room_on_lan())) {
+        chat_share_room_row(r, st);
+        r.back().id = "chat.invite", r.back().title = cs("Invite to this room", "Invitar a esta sala");
+        return;
+    }
+    action(r, "chat.invite", cs("Invite to this room", "Invitar a esta sala"), []() {}, false);
+    r.back().help = net_in_hub() ? cs("Your friends find this hub in Multiplayer, in the hub list (with the same hub server).",
+                                      "Tus amigos encuentran esta sala en Multijugador, en la lista de salas (con el mismo servidor de salas).")
+                                 : cs("Host or join a room first (Multiplayer): then invite your friends from here, and they join with one tap.",
+                                      "Primero crea o entra a una sala (Multijugador): después invita a tus amigos desde acá, y entran con un toque.");
+}
 void join_room();
 void chat_use_share(const chat::Line& l) {
     if (l.share != chat::SHARE_ROOM) return;
@@ -340,11 +356,11 @@ void chat_page_rows(std::vector<Row>& r) {
         std::string who;
         if (!l.system) {
             who = l.mine ? std::string(cs("You", "Tú")) : l.name;
-            if (g_chat == chat::GLOBAL && !l.game.empty()) who += l.game == "mh4u" ? "  (MH4U)" : "  (MHGU)";
+            if (g_chat == chat::GLOBAL && !chat::game_title(l.game).empty()) who += "  (" + chat::game_title(l.game) + ")";
         }
         note(r, "chat.line." + std::to_string(l.serial), chat::line_text(l), l.system ? touch_look().dim : 0, who);
         if (!l.mine && !l.system) r.back().who_ink = chat::name_ink(l.name);  // (1.0.2: each name its own colour)
-        if (l.share == chat::SHARE_ROOM && !l.mine) {
+        if (chat::share_usable(l)) {  // (1.1: of this game only)
             chat::Line copy = l;
             action(r, "chat.use." + std::to_string(l.serial), cs("Join this room", "Entrar a esta sala"), [copy]() { chat_use_share(copy); });
         }
@@ -404,6 +420,7 @@ void chat_page_rows(std::vector<Row>& r) {
         for (const chat::Person& p : people) on += p.is_friend && p.online;
         r.back().value = std::to_string(on) + " " + cs("online", "en línea");
     }
+    chat_invite_row(r);  // (1.1: invite from the chat)
     header(r, "chat.options", cs("Options", "Opciones"));
     add_choice(r, "chat.overlay", cs("Lines over the game", "Líneas sobre el juego"), chat::overlay(), {cs("Off", "Apagado"), cs("Room and friends", "Sala y amigos"), cs("All", "Todos")},
                [](int i) { chat::set_overlay(i); });
@@ -538,7 +555,7 @@ void chat_typing_rows(std::vector<Row>& r) {
         std::string who;
         if (!l.system) {
             who = l.mine ? std::string(cs("You", "Tú")) : l.name;
-            if (g_chat == chat::GLOBAL && !l.game.empty()) who += l.game == "mh4u" ? "  (MH4U)" : "  (MHGU)";
+            if (g_chat == chat::GLOBAL && !chat::game_title(l.game).empty()) who += "  (" + chat::game_title(l.game) + ")";
         }
         note(r, "chat.line." + std::to_string(l.serial), chat::line_text(l), l.system ? touch_look().dim : 0, who);
         if (!l.mine && !l.system) r.back().who_ink = chat::name_ink(l.name);
@@ -606,7 +623,7 @@ void friends_page_rows(std::vector<Row>& r) {
         else if (!p.mutual) row.value = cs("waiting for them to add you", "esperando que te agregue");
         else if (p.online) row.value = p.in_hub ? cs("online, in a room", "en línea, en una sala") : cs("online", "en línea");
         else row.value = p.seen ? std::string(cs("seen ", "visto ")) + chat::ago(p.seen) : std::string(cs("offline", "desconectado"));
-        if (p.online && p.mutual) row.value += p.game == "mh4u" ? " (MH4U)" : p.game == "mhgu" ? " (MHGU)" : "";
+        if (p.online && p.mutual && !chat::game_title(p.game).empty()) row.value += " (" + chat::game_title(p.game) + ")";
         if (p.online && p.mutual) row.ink = NET_GREEN;
         row.help = std::string(cs("Friend code: ", "Código de amigo: ")) + chatc::show_code(p.code);
         row.menu = true;

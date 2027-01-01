@@ -74,6 +74,7 @@ Probe ProbePhysicalDevice(VkPhysicalDevice device, u32 index, VkSurfaceKHR surfa
     vkGetPhysicalDeviceFeatures(device, &probe.features);
     caps.device_name = props.deviceName;
     caps.api_version = props.apiVersion;
+    caps.driver_version = props.driverVersion;
     caps.vendor_id = props.vendorID;
     caps.timestamp_period = props.limits.timestampPeriod;
     caps.max_texel_buffer_elements = props.limits.maxTexelBufferElements;
@@ -113,6 +114,7 @@ Probe ProbePhysicalDevice(VkPhysicalDevice device, u32 index, VkSurfaceKHR surfa
     }
     caps.driver_id = static_cast<u32>(driver.driverID);
     caps.driver_name = driver.driverName;
+    caps.driver_info = driver.driverInfo;
     caps.stride_alignment = (caps.portability_subset && subset_props.minVertexInputBindingStrideAlignment > 0)
                                 ? subset_props.minVertexInputBindingStrideAlignment
                                 : 1;
@@ -385,7 +387,7 @@ void ReleaseWithLastHandle(Backend* backend) {
     delete backend;
 }
 
-// ---- a PowerVR: one driver compile at a time ----
+// ---- a PowerVR or a Maleoon: one driver compile at a time ----
 // Its shader compiler crashed building two things at once (libusc.so on a GE8300 building the ubershader; the saved list
 // built on a worker while the renderer built its own misses), so since 0.1.6 a PowerVR built every pipeline on the
 // renderer thread when first drawn, with no list: the game stopped at every new effect, in every session (4u-native
@@ -421,19 +423,25 @@ VKAPI_ATTR VkResult VKAPI_CALL OneCacheData(VkDevice d, VkPipelineCache c, size_
 
 // (on the thread that made the device, before anything of it is compiled; volk's pointers are process-wide, and an
 // instance made again loads them again: put back each time)
+// A Huawei Maleoon too (its vendor id; its driver says it is Arm's, id 9): a Maleoon 910 on driver B236 closed twice with
+// a SIGSEGV inside its compiler (libbishenggpucompiler, cmpbe_v2_compile_multiple_shaders) on a pipeline worker, at 0:46
+// and 3:44 into its sessions, three workers building at once (Discord, MH4U 1.0.2.5; the app gives it one worker too).
 void OneCompileAtATime(const Capabilities& c) {
     constexpr u32 kVendorImagination = 0x1010, kDriverImagination = 7;  // (VkDriverId)
+    constexpr u32 kVendorHuawei = 0x19E5;                               // (a Maleoon's)
+    const bool maleoon = c.vendor_id == kVendorHuawei;
     const char* env = std::getenv("MH4N_ONE_COMPILE");
     const bool on = env != nullptr && (*env == '0' || *env == '1')
                         ? *env == '1'
-                        : c.vendor_id == kVendorImagination || c.driver_id == kDriverImagination;
+                        : c.vendor_id == kVendorImagination || c.driver_id == kDriverImagination || maleoon;
     if (!on || vkCreateGraphicsPipelines == OneCreateGraphics) return;
     g_driver_create_module = vkCreateShaderModule, vkCreateShaderModule = OneCreateModule;
     g_driver_create_graphics = vkCreateGraphicsPipelines, vkCreateGraphicsPipelines = OneCreateGraphics;
     g_driver_create_compute = vkCreateComputePipelines, vkCreateComputePipelines = OneCreateCompute;
     g_driver_cache_data = vkGetPipelineCacheData, vkGetPipelineCacheData = OneCacheData;
-    MH4N_LOG(Info, "RHI", "rhi: one shader or pipeline build at a time, from any thread (a PowerVR: its compiler crashed "
-                          "building two at once){}", env != nullptr ? " (MH4N_ONE_COMPILE)" : "");
+    MH4N_LOG(Info, "RHI", "rhi: one shader or pipeline build at a time, from any thread ({}: its compiler crashed "
+                          "building two at once){}", maleoon ? "a Maleoon" : "a PowerVR",
+             env != nullptr ? " (MH4N_ONE_COMPILE)" : "");
 }
 
 // ---- an Adreno on a Vulkan 1.1 driver: no clear as a pass's load op ----
@@ -496,6 +504,33 @@ bool DriverLogicOpFor(const Capabilities& c) {
                               "draws the 2D black; MH4N_LOGIC_OP=1 takes the driver's back)");
     }
     return !imagination;
+}
+
+// ---- an Adreno on a Vulkan 1.1 driver: every pass over the whole of its attachments ----
+// With the passes loading their attachments (ClearLoadOpsFor, 1.0.1) the Adreno 650s on 1.1.128 still drew yellow and
+// coloured rectangles for a frame around bright spots with the bloom on, at 3x (4u-native #32, Discord "Bloom artifacts
+// on Adreno 650", fix1208 11b, 1.0 to 1.0.2.6), and none with Turnip. The bloom's buffers are boxes in the scene target's
+// other rows, each drawn by a pass whose render area is its box: the driver's tiles at a box's edges, stored whole, are
+// what such a rectangle looks like. Here such a pass's render area is the whole target (its tiles the target's own grid,
+// nothing at an edge of a box), every attachment loaded and stored as it is (no clear as a load op there), and its
+// viewport and scissor stay its box: the same picture, more of the target loaded and stored per pass (the bloom's dozen
+// small passes). Only there, to be confirmed by the players; MH4N_WHOLE_RENDER_AREA=0|1 forces either (a test aid).
+bool WholeRenderAreaFor(const Capabilities& c, bool clear_load_ops) {
+    constexpr u32 kVendorQualcomm = 0x5143, kDriverQualcomm = 8;  // (VkDriverId)
+    constexpr u32 kVulkan12 = (1u << 22) | (2u << 12);
+    const char* env = std::getenv("MH4N_WHOLE_RENDER_AREA");
+    if (env != nullptr && (*env == '0' || *env == '1')) {
+        MH4N_LOG(Info, "RHI", "rhi: MH4N_WHOLE_RENDER_AREA={}: a pass's render area {}", *env,
+                 *env == '1' ? "the whole of its attachments" : "its own box");
+        return *env == '1' && !clear_load_ops;  // (with clears as load ops a whole area would clear the whole target)
+    }
+    const bool adreno = c.vendor_id == kVendorQualcomm || c.driver_id == kDriverQualcomm;
+    if (adreno && c.api_version < kVulkan12 && !clear_load_ops) {
+        MH4N_LOG(Info, "RHI", "rhi: an Adreno on a Vulkan 1.1 driver: a pass's render area the whole of its attachments "
+                              "(the bloom's small passes; their viewports and scissors their own)");
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -838,6 +873,7 @@ Result<std::shared_ptr<Backend>> CreateBackend(std::shared_ptr<Instance> instanc
     }
     OneCompileAtATime(c);
     impl->clear_load_ops = ClearLoadOpsFor(c);
+    impl->whole_render_area = WholeRenderAreaFor(c, impl->clear_load_ops);
 
     return std::shared_ptr<Backend>(new Backend(std::move(impl)), ReleaseWithLastHandle);
 }

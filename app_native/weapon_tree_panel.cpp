@@ -1,5 +1,6 @@
 // The weapon tree's panel (weapon_tree_panel.h). The same file in both ports.
 #include "weapon_tree_panel.h"
+#include "app_palette.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -11,11 +12,12 @@ namespace weapon_tree_panel {
 
 namespace {
 
-// the apps' colours (MH4U's town.cpp and touch.cpp, MHGU's touch.cpp): wine-dark plates, red and moss rules, bronze, gold
-const ImU32 INK = IM_COL32(244, 232, 200, 255), GOLD = IM_COL32(222, 186, 96, 255), BRONZE = IM_COL32(112, 76, 34, 255),
-            GLOW = IM_COL32(255, 214, 92, 255), RED = IM_COL32(176, 34, 30, 255), MOSS = IM_COL32(80, 142, 54, 255),
-            DIM = IM_COL32(204, 186, 160, 255), FAINT = IM_COL32(150, 132, 108, 255), BRIGHT = IM_COL32(255, 248, 225, 255),
-            SHADOW = IM_COL32(96, 84, 72, 255);  // (a "?": its icon's silhouette)
+// the app's colours (town.cpp and touch.cpp; the MH4U's dusk violet, app_palette.h, by the old names): night-violet
+// plates, amethyst and snow rules (RED, MOSS), dusk-lilac rims (BRONZE), gold
+const ImU32 INK = pal::INK, GOLD = pal::GOLD, BRONZE = pal::RIM,
+            GLOW = pal::GLOW, RED = pal::RULE_OUT, MOSS = pal::RULE_IN,
+            DIM = pal::INK_DIM, FAINT = pal::INK_FAINT, BRIGHT = pal::INK_LIT,
+            SHADOW = pal::SILHOUETTE;  // (a "?": its icon's silhouette)
 
 ImU32 Alpha(ImU32 c, float a) {
     const float al = ((c >> IM_COL32_A_SHIFT) & 0xff) * a;
@@ -84,7 +86,7 @@ float Width(ImFont* f, float size, const char* t) { return f->CalcTextSizeA(size
 void WindowPlate(ImDrawList* dl, const ImRect& r, float line) {
     dl->AddRectFilled(ImVec2(r.Min.x + line, r.Min.y + line * 1.5f), ImVec2(r.Max.x + line, r.Max.y + line * 1.5f),
                       IM_COL32(0, 0, 0, 120));
-    dl->AddRectFilled(r.Min, r.Max, IM_COL32(50, 25, 24, 245));
+    dl->AddRectFilled(r.Min, r.Max, pal::alpha(pal::PANEL, 245));
     dl->AddRect(r.Min, r.Max, IM_COL32(0, 0, 0, 255), 0, line);
     dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + line), RED);
     dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Min.y + line * 1.7f), MOSS);
@@ -97,15 +99,15 @@ void WindowPlate(ImDrawList* dl, const ImRect& r, float line) {
 void Plate(ImDrawList* dl, const ImRect& r, float line, bool lit, bool pressed = false, float fade = 1) {
     const float in = line * 1.6f;
     if (lit || pressed) {
-        dl->AddRectFilledMultiColor(r.Min, r.Max, Alpha(IM_COL32(150, 104, 30, 250), fade), Alpha(IM_COL32(206, 158, 42, 250), fade),
-                                    Alpha(IM_COL32(122, 82, 22, 250), fade), Alpha(IM_COL32(92, 62, 22, 250), fade));
-        if (pressed) dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 236, 170, 46));
+        dl->AddRectFilledMultiColor(r.Min, r.Max, Alpha(pal::alpha(pal::BAR_MID, 250), fade), Alpha(pal::alpha(pal::BAR_HI, 250), fade),
+                                    Alpha(pal::alpha(pal::BAR_LO, 250), fade), Alpha(pal::alpha(pal::PLATE_LIT, 250), fade));
+        if (pressed) dl->AddRectFilled(r.Min, r.Max, pal::alpha(pal::FOAM, 46));
     } else {
-        dl->AddRectFilled(r.Min, r.Max, Alpha(IM_COL32(28, 20, 15, 238), fade));
+        dl->AddRectFilled(r.Min, r.Max, Alpha(pal::alpha(pal::PLATE, 238), fade));
     }
     dl->AddRect(r.Min, r.Max, Alpha(lit || pressed ? GLOW : BRONZE, fade), 0, line);
     dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in),
-                Alpha(lit || pressed ? IM_COL32(255, 236, 170, 200) : IM_COL32(222, 186, 96, 150), fade), 0,
+                Alpha(lit || pressed ? pal::alpha(pal::FOAM, 200) : pal::alpha(pal::GOLD, 150), fade), 0,
                 std::max(1.f, line * .45f));
 }
 
@@ -143,14 +145,14 @@ void TreeSign(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
 // the box: a chest with a lid line
 void BoxMark(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     const float t = std::max(1.f, r * .2f);
-    dl->AddRectFilled(ImVec2(c.x - r, c.y - r * .55f), ImVec2(c.x + r, c.y + r * .75f), IM_COL32(90, 58, 26, 255), r * .15f);
+    dl->AddRectFilled(ImVec2(c.x - r, c.y - r * .55f), ImVec2(c.x + r, c.y + r * .75f), pal::FACE, r * .15f);
     dl->AddRect(ImVec2(c.x - r, c.y - r * .55f), ImVec2(c.x + r, c.y + r * .75f), col, r * .15f, t);
     dl->AddLine(ImVec2(c.x - r, c.y - r * .05f), ImVec2(c.x + r, c.y - r * .05f), col, t);
     dl->AddRectFilled(ImVec2(c.x - r * .2f, c.y - r * .2f), ImVec2(c.x + r * .2f, c.y + r * .2f), col);
 }
 // worn: a round gold plate with an E
 void WornMark(ImDrawList* dl, ImFont* f, ImVec2 c, float r, ImU32 col) {
-    dl->AddCircleFilled(c, r, IM_COL32(28, 20, 15, 255));
+    dl->AddCircleFilled(c, r, pal::PLATE);
     dl->AddCircle(c, r, col, 0, std::max(1.f, r * .16f));
     const float fs = r * 1.45f;
     const ImVec2 sz = f->CalcTextSizeA(fs, FLT_MAX, 0, "E");
@@ -166,8 +168,8 @@ void HammerMark(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
 }
 // an element's or a status's mark: a disc of its colour with a sign of its own
 void ElementMark(ImDrawList* dl, ImVec2 c, float r, int e, bool hidden) {
-    const ImU32 col = ElementColour(e), ink = IM_COL32(255, 250, 235, 255);
-    dl->AddCircleFilled(c, r, hidden ? IM_COL32(70, 62, 54, 255) : col);
+    const ImU32 col = ElementColour(e), ink = pal::INK_LIT;
+    dl->AddCircleFilled(c, r, hidden ? pal::SILHOUETTE : col);
     dl->AddCircle(c, r, IM_COL32(0, 0, 0, 200), 0, std::max(1.f, r * .14f));
     const float t = std::max(1.f, r * .18f), s = r * .58f;
     const ImU32 k = hidden ? col : ink;
@@ -275,7 +277,7 @@ struct Shape {
 };
 
 void DrawnIcon(ImDrawList* dl, const ImRect& r, int cls, ImU32 col) {
-    const Shape s{dl, r, col, IM_COL32(16, 10, 8, 255), std::max(1.f, r.GetWidth() * .03f)};
+    const Shape s{dl, r, col, pal::WELL, std::max(1.f, r.GetWidth() * .03f)};
     switch (cls) {
     case kGreatSword:
         s.Poly({{.18f, .74f}, {.66f, .14f}, {.88f, .1f}, {.84f, .32f}, {.3f, .84f}});
@@ -484,9 +486,9 @@ void DrawNode(ImDrawList* dl, const Metrics& m, const ImRect& r, const weapon_tr
     const bool owned = node.flags & (weapon_tree::kOwned | weapon_tree::kWorn);
     Plate(dl, r, m.line, smithy, false, next ? .82f : 1.f);
     if (owned && !smithy) dl->AddRectFilled(ImVec2(r.Min.x + m.line, r.Min.y + m.line), ImVec2(r.Max.x - m.line, r.Max.y - m.line),
-                                           IM_COL32(152, 126, 40, 46));
+                                           pal::alpha(pal::GOLD, 46));
     const ImRect tile(ImVec2(r.Min.x + m.line * 1.5f, r.Min.y + m.line * 1.5f), ImVec2(r.Min.x + m.nh - m.line * 1.5f, r.Max.y - m.line * 1.5f));
-    dl->AddRectFilled(tile.Min, tile.Max, IM_COL32(10, 7, 6, 235));
+    dl->AddRectFilled(tile.Min, tile.Max, pal::alpha(pal::WELL, 235));
     dl->AddRect(tile.Min, tile.Max, Alpha(smithy ? GLOW : BRONZE, .9f), 0, std::max(1.f, m.line * .5f));
     const float inset = tile.GetWidth() * .06f;
     const ImRect icon(ImVec2(tile.Min.x + inset, tile.Min.y + inset), ImVec2(tile.Max.x - inset, tile.Max.y - inset));
@@ -510,7 +512,7 @@ void DrawNode(ImDrawList* dl, const Metrics& m, const ImRect& r, const weapon_tr
         ElementMark(dl, ImVec2(tile.Max.x - mr * .9f, tile.Min.y + mr * .9f), mr * .8f, w.element, w.element_hidden);
     if (w.forge)  // (forged from scratch: the small hammer below right, as the games mark it)
         HammerMark(dl, ImVec2(tile.Max.x - mr * .85f, tile.Max.y - mr * .85f), mr * .75f, GLOW);
-    const ImU32 ink = smithy ? BRIGHT : (node.flags & weapon_tree::kPast) ? FAINT : INK;
+    const ImU32 ink = smithy ? BRIGHT : (node.flags & (weapon_tree::kPast | weapon_tree::kAhead)) ? FAINT : INK;
     NameText(dl, font, fs, ImVec2(x0, r.Min.y), r.GetHeight(), ink, Named(w, node.id, es), room);
 }
 
@@ -597,7 +599,7 @@ void Details(ImDrawList* dl, const ImRect& box, const Content& c, State& s, floa
     // its icon, large, its name and rarity
     const float big = .12f * H;
     const ImRect tile(ImVec2(k.x, k.y), ImVec2(k.x + big, k.y + big));
-    dl->AddRectFilled(tile.Min, tile.Max, IM_COL32(10, 7, 6, 240));
+    dl->AddRectFilled(tile.Min, tile.Max, pal::alpha(pal::WELL, 240));
     dl->AddRect(tile.Min, tile.Max, (node.flags & weapon_tree::kSelected) ? GLOW : BRONZE, 0, m.line * .8f);
     const float in = big * .07f;
     const ImRect icon(ImVec2(tile.Min.x + in, tile.Min.y + in), ImVec2(tile.Max.x - in, tile.Max.y - in));
@@ -832,7 +834,7 @@ void Draw(ImDrawList* dl, float W, float H, float a, bool pad, const Content& c,
     }
     s.area = ImRect(ImVec2(p0.x + .025f * H, p0.y + th), ImVec2(p0.x + pw - dw - .045f * H, p0.y + ph - lh - .03f * H));
     s.detail = ImRect(ImVec2(s.area.Max.x + .02f * H, p0.y + th), ImVec2(p0.x + pw - .025f * H, p0.y + ph - .03f * H));
-    dl->AddRectFilled(s.area.Min, s.area.Max, IM_COL32(18, 12, 10, 160));
+    dl->AddRectFilled(s.area.Min, s.area.Max, pal::alpha(pal::WELL, 160));
     dl->AddRect(s.area.Min, s.area.Max, Alpha(BRONZE, .8f), 0, std::max(1.f, m.line * .5f));
     if (s.focus < 0 || s.focus >= static_cast<int>(c.view.nodes.size())) s.focus = c.view.selected, s.detail_scroll = 0;
     if (!s.placed) {  // (the Smithy's weapon in sight, with what follows it, as far as the tree allows)
@@ -859,7 +861,7 @@ void Draw(ImDrawList* dl, float W, float H, float a, bool pad, const Content& c,
         const ImVec2 a0(from.x + m.nw, from.y + m.nh / 2), a1(to.x, to.y + m.nh / 2);
         const float mx = a0.x + (m.px - m.nw) / 2;
         const bool next = node.flags & weapon_tree::kNext;
-        const ImU32 col = next ? Alpha(BRONZE, .95f) : IM_COL32(214, 176, 104, 255);
+        const ImU32 col = next ? Alpha(BRONZE, .95f) : pal::GOLD;
         const float t = std::max(2.f, m.line * (next ? .8f : 1.15f));
         dl->AddLine(a0, ImVec2(mx, a0.y), col, t);
         dl->AddLine(ImVec2(mx, a0.y - t * .5f), ImVec2(mx, a1.y + t * .5f), col, t);

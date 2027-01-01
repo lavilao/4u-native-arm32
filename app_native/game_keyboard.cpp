@@ -1,5 +1,6 @@
 // The phone's own keyboard for the game's text (game_keyboard.h).
 #include "game_keyboard.h"
+#include "app_palette.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -228,11 +229,12 @@ void tap(Part p) {
     }
 }
 
-// ---- the look: the settings' Hunter look (settings_panel.cpp), a wine-dark panel with the game's red and green rules
-const ImU32 PANEL_INK = IM_COL32(50, 25, 24, 246), PLATE = IM_COL32(28, 20, 15, 240), EDGE = IM_COL32(112, 76, 34, 255),
-            RULE = IM_COL32(222, 186, 96, 255), LIT = IM_COL32(92, 62, 22, 255), INK = IM_COL32(244, 232, 200, 255),
-            DIM = IM_COL32(204, 186, 160, 255), GLOW = IM_COL32(255, 214, 92, 255), RED = IM_COL32(176, 34, 30, 255),
-            GREEN = IM_COL32(80, 142, 54, 255), GOLD = IM_COL32(222, 190, 40, 255), WELL = IM_COL32(18, 12, 10, 240);
+// ---- the look: the settings' Hunter look (settings_panel.cpp): the MH4U's dusk violet (app_palette.h), a night-violet
+// panel with its amethyst and snow rules; the old names
+const ImU32 PANEL_INK = pal::alpha(pal::PANEL, 246), PLATE = pal::alpha(pal::PLATE, 240), EDGE = pal::RIM,
+            RULE = pal::GOLD, LIT = pal::PLATE_LIT, INK = pal::INK,
+            DIM = pal::INK_DIM, GLOW = pal::GLOW, RED = pal::RULE_OUT,
+            GREEN = pal::RULE_IN, GOLD = pal::GOLD, WELL = pal::alpha(pal::WELL, 240);
 ImU32 fade(ImU32 c, float a) {
     return (c & 0x00ffffffu) | ((ImU32)std::clamp(((c >> 24) & 0xff) * a, 0.f, 255.f) << 24);
 }
@@ -253,7 +255,7 @@ void text_shadow(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 col, con
 void plate(ImDrawList* dl, const ImRect& r, float line, bool held, bool enabled, bool main, const char* label, float size) {
     const float a = enabled ? 1.f : .45f, in = line * 1.8f;
     dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Max.y + line), fade(IM_COL32(0, 0, 0, 110), a));
-    dl->AddRectFilled(r.Min, r.Max, fade(held ? LIT : main ? IM_COL32(74, 34, 31, 255) : PLATE, a));
+    dl->AddRectFilled(r.Min, r.Max, fade(held ? LIT : main ? pal::BAND : PLATE, a));
     dl->AddRect(r.Min, r.Max, fade(EDGE, a), 0, line);
     dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in), fade(RULE, a * (main ? 1.f : .7f)), 0,
                 std::max(1.f, line * (main ? .8f : .45f)));
@@ -374,7 +376,7 @@ void draw_panel(ImDrawList* dl, float u) {
         const ImVec2 c = clear.GetCenter();
         const float r = 12 * u;
         const ImU32 col = g_pressed == CLEAR ? GLOW : DIM;
-        dl->AddCircleFilled(c, r * 1.6f, g_pressed == CLEAR ? LIT : IM_COL32(40, 28, 22, 255));
+        dl->AddCircleFilled(c, r * 1.6f, g_pressed == CLEAR ? LIT : pal::FACE);
         dl->AddLine(ImVec2(c.x - r * .6f, c.y - r * .6f), ImVec2(c.x + r * .6f, c.y + r * .6f), col, 3 * u);
         dl->AddLine(ImVec2(c.x - r * .6f, c.y + r * .6f), ImVec2(c.x + r * .6f, c.y - r * .6f), col, 3 * u);
         g_hits.push_back({CLEAR, clear});

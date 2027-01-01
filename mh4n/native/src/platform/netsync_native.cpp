@@ -65,17 +65,19 @@ void Peers::SetSelf(const MacAddress& self) {
 
 void Peers::OnReport(const MacAddress& from, const Report& report, double now_s) {
     std::lock_guard lock(mutex_);
-    if (mode_ == Port::NetSyncMode::Off || from == self_) return;
+    if (from == self_) return;  // (off too: the end of the wait's votes)
     Peer& p = peers_[from];
     p.clock_ms = report.clock_ms;
     p.waiting_for = report.waiting_for;
     p.heard_s = now_s;
     p.reported = true;
+    p.version = report.version;
+    p.end_skip = (report.flags & kFlagEndSkip) != 0;
 }
 
 void Peers::OnData(const MacAddress& from, const MacAddress& to) {
     std::lock_guard lock(mutex_);
-    if (mode_ == Port::NetSyncMode::Off || from == self_ || to != self_) return;
+    if (from == self_ || to != self_) return;
     ++peers_[from].data_packets;
 }
 
@@ -84,6 +86,15 @@ int Peers::Syncing() const {
     int n = 0;
     for (const auto& [mac, p] : peers_) n += p.syncing;
     return n;
+}
+
+std::vector<MacAddress> Peers::PendingEndSkip() const {
+    std::lock_guard lock(mutex_);
+    std::vector<MacAddress> pending;
+    for (const auto& [mac, p] : peers_) {
+        if (p.syncing && p.version >= 2 && !p.end_skip) pending.push_back(mac);
+    }
+    return pending;
 }
 
 Peers::Ahead Peers::Compute(double own_ms, double now_s, bool restart, std::vector<std::string>* log) {
@@ -117,6 +128,7 @@ Peers::Ahead Peers::Compute(double own_ms, double now_s, bool restart, std::vect
         }
         p.lead.Update(own_ms, p.clock_ms);
         if (p.waiting_for == self_) p.lead.Limit(slack_ms_);  // (it waits for us: we don't wait for it)
+        if (mode_ == Port::NetSyncMode::Off) continue;  // (off: kept for the votes, never waited for)
         if (p.lead.Value() > worst.lead) worst = {mac, p.lead.Value()};
     }
     return worst;

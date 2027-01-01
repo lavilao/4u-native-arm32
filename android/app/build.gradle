@@ -20,8 +20,8 @@ android {
         applicationId "com.mh4u.native"
         minSdk 28
         targetSdk 35
-        versionCode 17
-        versionName "1.0.2"
+        versionCode 23
+        versionName "1.2.1"
         ndk {
             abiFilters buildAbi
         }
@@ -42,6 +42,26 @@ android {
         debug {
             if (signingFile.exists()) signingConfig signingConfigs.local
         }
+        // (1.2) The in-app update's test build, only with -PupdaterTest=1: a debug build plus src/updtest (UpdaterTest:
+        // the addresses of a server on this PC, through adb reverse, and cleartext to 127.0.0.1 alone). Every other build
+        // has no such class, so its updater can only reach GitHub. -PtestVersionCode / -PtestVersionName make the test's
+        // "newer release". A release build with -PupdaterTest is refused (below).
+        if (project.hasProperty('updaterTest')) {
+            updtest {
+                initWith debug
+                matchingFallbacks = ['debug']
+            }
+        }
+    }
+    if (project.hasProperty('updaterTest')) {
+        applicationVariants.all { v ->
+            if (v.buildType.name == 'updtest' && project.hasProperty('testVersionCode')) {
+                v.outputs.all { o ->
+                    o.versionCodeOverride = project.property('testVersionCode') as int
+                    if (project.hasProperty('testVersionName')) o.versionNameOverride = project.property('testVersionName')
+                }
+            }
+        }
     }
     packagingOptions {
         jniLibs {
@@ -58,4 +78,10 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+// (1.2) The updater's test code never goes into a release: -PupdaterTest with a release task stops the build.
+gradle.taskGraph.whenReady { graph ->
+    if (project.hasProperty('updaterTest') && graph.allTasks.any { it.name.toLowerCase().contains('release') })
+        throw new GradleException('-PupdaterTest is for the updtest build only, never with a release build')
 }

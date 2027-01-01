@@ -2,6 +2,341 @@
 
 [Español más abajo](#español)
 
+## 1.2.1
+
+Install over 1.2, or let the app do it: from 1.2 the official app and the official PC version update themselves
+(gear, **System**, **Check now**). **No need to build the game code again:** the code library is 1.2's. From 1.1
+or older, install it by hand: MH4U asks you to build the game code again, once, as 1.2 did.
+
+From the app: if Play Protect asks, tap **More details**, then **Install without scanning** (or **Install
+anyway**, depending on the phone), or **Scan app** if you prefer; if it stopped the install, **Try again** on the
+app's screen asks again without downloading anything.
+
+### New
+
+- **Item wheel:** choose where it opens and how big it is. In **Customize controls and HUD**, drag the ring's preview
+  wherever you want it and resize it (50–120 %), or set **Wheel size** and its horizontal and vertical position in
+  **Controls** › **Buttons on the screen** (handy with a controller or keyboard). **Reset** puts it back in the middle
+  at 100 %. Its button still moves and resizes like any other control. Until you move it, the button now sits by the
+  item bar, always whole on the screen.
+
+## 1.2
+
+Install over 1.1. **MH4U asks you to build the game code again, once:** Build on this phone, or on the PC. Your save
+isn't touched.
+
+1.2 brings the item wheel, the damage numbers' **By hit** colours, a lighter game thread, the update from inside the app,
+khorne-ports for your saves, the public rooms' search, MH4U's own icon and colour (violet) and the fixes for what you reported in
+#mh-bug-reports after 1.1. The code library changes for the By hit colours and the game thread (a new id): when the app
+starts it shows the library's screen; tap **Build on this phone** (or make it again on the PC, as in the README's step
+3). On PC, unzip `MH4U-PC-1.2.zip` over your MH4U folder and press **Build the game code on this PC** when it asks. Your
+save, your settings and your control profiles stay as they are; your save stays in `%APPDATA%\MH4U` on PC. This one
+still goes in by hand; from 1.2 on, the official app and the official PC version can update themselves.
+
+
+### New: controls
+
+- **Item wheel** (gear, **Controls**, **Buttons on the screen**, **Item wheel**, off as it comes): the pouch as a ring
+  of 8 slots, each item always in the same direction, with the game's own icons, names and counts. Open it with its
+  button (held and slid to an item, or tapped and an item tapped), a long press on the item bar, a key on PC (G, with
+  the mouse) or a controller button you choose (with the right stick). **Use the item picked on the wheel** (off as it
+  comes) uses it at once.
+- **Control profiles from another port** (gear, **Controls**, **Control profiles**, a profile, **Import from another
+  game**): a profile of the MHGU, MHXX or MH3U port found on this device (`Documents/<game>/profiles`, the khorne-ports
+  folder, or a .zip their **Export** made) comes into this one; the controls this game hasn't are listed. Each port
+  keeps a copy of its profiles in `Documents/<game>/profiles` for the others.
+- **The locked run goes on** after a menu you open and close (touch controls): the stick's sprint lock and the auto-run
+  button take the run up again as the menu closes. While the menu is open, the stick moves its cursor.
+
+### New: hunting aids and speed
+
+- **Damage number colour: By hit** (gear, **Graphics & Audio**, **Screen and HUD**, **Hunting aids**): each hit's
+  colour as the game worked it out, as in the other ports: weak points orange, normal hits white, hard parts grey with
+  sparks, the element as a second, smaller number in its colour, a red spark on a critical hit and a blue line on a weak
+  one.
+- **A lighter game thread:** the game's thread id and its word copy are done by the app, with the same results; the
+  system calls of each frame drop from about 830 to about 50.
+- **MH4U's own icon and colour:** until 1.1 the app had MHGU's icon and colours. Now it has its own icon, and its whole
+  interface (the settings, the touch controls and their editor, the chat, the notices, the app's screens and the PC's)
+  goes to MH4U's colour, violet with the icon's gold, as the MHXX and MH3U ports have theirs.
+
+### New: the update, your saves, online
+
+- **Update from the app** (only the official app, Android and PC): when a new version is out, the app shows it at the
+  start with its size and **See changes**; **Update** downloads it from this project's Releases, checks its SHA-256 and
+  that it is signed with the official key, copies your save to the backups and installs it (gear, **System**, **Check
+  now** looks at once). Android asks you to confirm, and the first time to let the app install apps. If Play Protect
+  asks, tap **More details**, then **Install without scanning** (or **Install anyway**, depending on the phone), or
+  **Scan app** if you prefer; if it stopped the install, **Try again** on the app's screen asks again without
+  downloading anything. On PC (**F1**, **System**, **Check now**) the zip is checked, the game closes,
+  `MH4U-updater.exe` puts the new files in (never your saves, settings, mods or game code; if anything fails, everything
+  is put back) and the game opens again. A copy signed with another key keeps the notice that opens the release page.
+- **khorne-ports** (gear, **System**, **Your game**, **Save folder**, **Use khorne-ports (sync)**; Android and PC): one
+  folder for the saves of every port, `khorne-ports/MH4U`, for a sync app to carry between your PCs and phones. Your
+  save is copied and checked first, with a backup. If the folder already has another save, both are shown and you
+  choose. When another port already uses khorne-ports, the start offers it. **Sync between devices** explains the rest.
+- **Public rooms** (gear, **Multiplayer**): every room of this game, not only 40, with **Search** (part of a room's name
+  or of its host's), **Show** (with a free place, without a password) and pages of 10. Only MH4U's rooms are listed (USA
+  and Europe).
+- **Heat limit: No limit** (gear, **Graphics & Audio**, and the builder's screen), besides Normal and High (fan), with
+  its warning in red: the device can get very hot and use much more battery. At your own risk.
+
+### Fixed
+
+- **A combined A+X+R button while running** did X and A first and R a moment later: now all three together, as with R
+  held.
+- **The game closed at every start after a cheat was turned on** (one made for another version of the game, such as
+  "All Item Box Items x99 (Game Version 1.0 Rom)"): the error screen says a cheat was on and offers **Turn off the
+  cheats and open again**.
+- **Confirm and Back plates:** a quick tap is no longer lost.
+- **Chat lines in Japanese** (an MHXX player's) showed boxes: their kana now as romaji (the app's fonts have no Japanese).
+
+## 1.1
+
+Install over 1.0.2.7. **No need to build the game code again.**
+
+1.1 brings the suggestions chosen from #mh-suggestions and the fixes for what you reported in #mh-bug-reports after
+1.0.2.7. The code library is the same as 1.0.2.6's and 1.0.2.7's. On a phone, install it over the app you have: your
+save, your settings, your control profiles and your library stay as they are. On PC, unzip `MH4U-PC-1.1.zip` over your
+MH4U folder: the game code you built still works, and your save stays in `%APPDATA%\MH4U`.
+
+### New: controls
+
+- **A picture on every button:** the menu pad's tabs (L and R) and SELECT take a picture too, and the editor moves and
+  sizes the tabs and SELECT one by one.
+- **Picture sets, by name and by weapon:** a picture named after a button goes on that button by itself when you add it:
+  `<button>.png`, such as `attack.png`, `dodge.png`, `guard.png`, `sheathe.png`, `stick.png`, `stick_knob.png`,
+  `menupad.png`, `ml.png` or `combo1.png` (the editor's **Picture** window shows each button's name). With a weapon in
+  front, `<weapon>-<button>.png`, it shows only with that weapon in hand: `gs`, `ls`, `sns`, `db`, `hammer`, `hh`,
+  `lance`, `gl`, `sa`, `cb`, `ig`, `lbg`, `hbg`, `bow` (for example `gs-attack.png`, `bow-fire.png`). On Android the
+  pictures screen adds a whole folder at once; on PC you pick several files. The names are the same in the MHGU, MHXX,
+  MH4U and MH3U ports, so a set can be shared; export a profile to share it with its pictures.
+- **Letters over a picture:** each button's **Letters** (in the **Picture** window) draws its letters, such as "A+X",
+  over your picture.
+- **Named control profiles:** a profile's page has **Name**, and the name shows in the lists (Bow, Lance, Emulator...).
+- **Auto-run button** (gear, **Controls**, **Buttons on the screen**, off as it comes): a tap starts a run that keeps
+  going by itself; another tap, the stick, the weapon or a menu ends it.
+- **ZR opens the chat in towns:** the touch ZR in a town opens the chat with the keyboard up, to write a line at once.
+  In a quest it is still the kick.
+- **The menu pad at the controls' opacity:** in single-screen mode the menu pad and its tabs were drawn a third as
+  strong over the game's menus, hard to see.
+- **Confirm and Back in menus** (gear, **Controls**, **Buttons on the screen**, on as it comes): with a menu of the
+  game's open and the touch screen hidden, two plates, **Back (B)** and **Confirm (A)**. They don't show where the
+  screen already has those buttons; with this port's one screen they go at the bottom left, beside its help line.
+
+### New: graphics
+
+- **SGSR 1** in the **Upscale filter** (gear, **Graphics & Audio**): Snapdragon Game Super Resolution 1 scales the top
+  screen up in a single pass, lighter than FSR 1, on any GPU. **SGSR 1 sharpness** sets how sharp its edges are (80 %
+  as it comes). On a phone the filter also has **Sharp pixels**, as on PC.
+- **3D resolution above the screen's:** 125, 150 and 200 % (supersampling), shown in red with a note: more GPU and
+  memory; it can lower the FPS, heat the phone or close the game, at your own risk.
+- **Vignette** (gear, **Graphics & Audio**, **Colour**, off as it comes): the top screen's corners darker, 0 to 100.
+  Never over the touch screen or the app's menu.
+- **Heat limit** (Android; gear, **Graphics & Audio**, and on the builder's screen, the same setting): **Normal**, as it
+  comes, for phones, or **High (fan)**, with a warning, only for devices with a fan such as gaming handhelds. With High
+  the game keeps its threads off the power-saving cores and raises the clocks sooner, and the phone build goes one heat
+  step further and pauses with the battery at 52 °C instead of 47 °C. On a phone without a fan it can get too hot and
+  drain the battery faster.
+- **FPS counter size:** Small, Medium (as it comes) or Large, as in the MHGU port.
+
+### New: hunting aids, online, your files
+
+- **Weapon tree: show what's ahead** (gear, **Graphics & Audio**, **Screen and HUD**, **Hunting aids**, off as it
+  comes): the weapon tree names every upgrade of the line, with its stats and materials, instead of a "?" after the
+  next step.
+- **Invite from the chat:** the chat's options (its gear) have **Invite to this room**, and your friends join with one
+  tap. **Join this room** shows only on lines of this game, and the chat names the games the same way in the four ports.
+- **A question about mods before going online** (gear, **Multiplayer**, **Warn about mods**, on as it comes): once a
+  session, before you join or host a room or a hub, it names the mods and cheats you have on (the other hunters see
+  what they change): **Turn off the cheats and go on**, **Go on with them** or **Cancel**. It never stops you from
+  playing online.
+- **The chat window** is sized from either bottom corner, each one a thumb's size.
+- **Your save backed up** (Android): at the first start after an install or an update, and once a day while your save
+  is in the app's own folder (an uninstall deletes that one), a copy of it goes to `Documents/MH4U/backups` (without
+  access to that folder, to the app's `save_backups`). The last 5 of each kind are kept.
+- **Visible folder** (Android; on the builder's screen): `Documents/MH4U`, or a folder you choose, keeps the builder's
+  downloads (`tools`: Python and Zig are not downloaded again after **Delete the tools**, a reinstall, or on another
+  phone with a copy of the folder), copies of the logs (`logs`) and your save's backups (`backups`). Android/data can't
+  be opened on most phones; this folder opens with any file manager. It needs access to all files (Android 11 and
+  newer) or the storage permission (Android 10 and older); without it everything stays in the app's folder, as before.
+
+### Fixed
+
+- **The phone's keyboard closed the game on Android 10 and 11** (the chat, a local hub's name, the character's name):
+  the first key called something Android only has from 12 on. To be confirmed on those phones.
+- **Map a controller:** while it was being mapped, the controller's A worked as Back and its B chose Skip. The menu no
+  longer reads the controller you are mapping.
+- **30 FPS felt choppy on Android 12 and newer:** the app asked the screen for 30 Hz, and some phones then went between
+  30 and 60 Hz now and then. It never asks for less than 60 Hz now, as the display mode the app picks.
+- **Adreno 610 slower since 1.0.2.7 (30 → 20 FPS):** the Adreno fix's 3x floor applies only with its V@05xx drivers,
+  where the GPU got lost; with a newer driver (V@0615) the 3D resolution is the one you choose. The log says the driver.
+- **Online, Sync small monsters:** each small monster gets its own state back as you walk out of an area, 5 to 35
+  frames before the game lets them go (before, when the area changed, which could be too late). To be confirmed by the
+  players who still saw the crash online.
+- **One screen, a crash in a hunt** ("interpreting 005DEB68 ... not recompiled code", issues #114 and #115): the one
+  screen called a function of the game that a code library may not have. Now it only calls the ones the library has,
+  and the log says so.
+- **The builder's screen and the notices:** a button's label is no longer cut off; the button grows with it.
+
+## 1.0.2.7
+
+1.0.2.7 fixes what you reported in #mh-bug-reports after 1.0.2.6. **No need to build the game code again:** the code
+library is the same as 1.0.2.6's. On a phone, install it over the app you have: your save, your settings, your control
+profiles and your library stay as they are. On PC, unzip `MH4U-PC-1.0.2.7.zip` over your MH4U folder: the game code you
+built for 1.0.2.6 still works, and your save stays in `%APPDATA%\MH4U`.
+
+
+### Fixed
+
+- **Online, a crash when changing areas with Sync small monsters on:** the sync left its marks on the small monsters of
+  the area you were leaving, and the game could close while it unloaded them. Now only the small monsters of your own
+  area are synced, only while another hunter is there, and each one gets its own state back as soon as you leave.
+  Sync small monsters stays on as it comes.
+- **Single-screen mode with the touch screen hidden felt choppy:** in a quest the app sometimes took a picture of the top
+  screen for one of the hidden touch screen's and left it out, so about 1 frame in 4 repeated the one before. Those
+  pictures are drawn now: at 30 FPS the long stutters (over 50 ms) are 2 to 4 times fewer, as smooth as with the touch
+  screen shown.
+- **The FPS counter tells the pictures you see:** when fewer of them reach the screen than the game makes, it shows both,
+  for example "30 FPS (21 shown)".
+- **Adreno 618 and Adreno 610 on their system driver (Vulkan 1.1):** the 618 drew coloured bars and blocks over the 3D
+  picture at a low 3D resolution (#112), and the 610s closed with a lost GPU, nearly always at 1x or 2x. Both now get
+  the Adreno fix's 3x floor, as the 619 does. It costs some speed on the 610: if your phone shows no bars and doesn't
+  close, you can turn it off (gear, **Graphics & Audio**, **Advanced**, **Adreno fix**: Off). A driver of your own
+  (Turnip) isn't affected.
+- **PowerVR GM9446, a black screen with sound:** its shared picture buffers came back empty, so the screens now reach
+  the display as pixels read back. To be confirmed by players with that GPU.
+- **Huawei Maleoon 910, a crash while building graphics:** its compiler closed the game with several graphics built at
+  once; they are built one at a time now, as on PowerVR.
+- **A menu that flickered or showed an old picture:** a menu that changes only a few bytes of what it draws (the weapon
+  stats, for one) could slip past the check that tells changed graphics apart. Small pieces are now compared whole.
+- **Hubs over mobile data:** the hub server's name is looked up with a time limit (the last address that worked is used
+  if the lookup doesn't answer), every address is tried, a failed try comes again after 5, 10 and 20 seconds and then
+  every 30, and the log says why it failed.
+- **Build on this phone and the heat:** a hot phone now builds slower (fewer workers at once) instead of pausing for good.
+  It only pauses with the battery at 47 °C, for up to 5 minutes, and **Go on anyway** goes on at once. If Android stops
+  the app during the build, the build starts again by itself (up to 3 times), and when you open the app again.
+- **What you type stays out of the log:** while you type, the log no longer records the keys, and never letters, numbers
+  or symbols.
+- **System bars hidden again after a notification,** on phones where they stayed on screen: when the game gets the focus
+  back, or within 3 seconds (not in a window or in split screen).
+- **Controllers:** one that calls itself "Consumer Control" but has sticks and ABXY counts as a controller, and a
+  controller in keyboard mode is told with a notice.
+- **A controller removed while playing no longer closes the game.**
+- **Touch, a slide from R to X:** the wait after R is now long enough (700 ms) for the Insect Glaive's kinsect, and only
+  with the Insect Glaive: with any other weapon a slide from R presses the next button at once.
+- **Touch, the item bar's arrows** each bring the item on their own side (they were swapped).
+- **Touch, R while running:** a control that presses R while the stick's run holds it reaches the game as a new press.
+- **Smithy's weapon tree, Upgrade:** the weapon shown is the one the Smithy has selected.
+- **Move the HUD:** the monster health bars are dragged from where they are drawn.
+- **Game files:** an encrypted or cut-short copy of the game is told before a build, with what to do, and a library made
+  for another game, version or update says so.
+- **PC:** on Proton or Wine (Steam Deck, Linux) the game code builder runs from a folder of its own and says clearly when
+  it can't run; where the system has no vertical-blank wait, the pacing follows the monitor's refresh rate; and a window
+  that stays black for a minute switches to showing the picture another way.
+- **Single-screen mode:** Player Info is shown small in the top-left corner, and the Wycoon's trade panel whole (to be
+  confirmed).
+- **Wide picture, the Smithy:** under a shop's list the 3D picture keeps the console's size, so the weapon is drawn in
+  its box.
+- **Frame generation, a smear beside a moving hunter:** where the hunter or a monster moves one way and the ground
+  another, each pixel of the made picture now takes the motion that fits it, so the ground no longer drags along with
+  them. On the same pictures, about a fifth fewer badly made spots.
+- **Adreno 650 and others on a Vulkan 1.1 system driver, rectangles in the bloom:** every pass now covers its whole
+  picture. To be confirmed by players with that GPU.
+- **Back on the system's GPU driver after one of your own,** the error screen came until
+  `user/cache/pipelines/driver-*.bin` was deleted by hand: the pipelines the driver saves are now kept for the driver
+  that made them, and another driver's file is deleted by itself. The first start after this update makes them again
+  once.
+- **Game files screen after an update:** the line about a code library of another version now says why (each version
+  brings its own game code) and points to **Build on this phone**.
+- **Logs:** fewer repeated lines (the local network's "Not connected yet" a few times, the missing addresses on one line), and a minute with no picture while the game is busy says where the game was.
+
+## 1.0.2.6
+
+**Build your code library again.** Unlike 1.0.2.5, this version needs a new one: small monsters are now synced online
+(below), and that changes the game code. The first time you open 1.0.2.6, the app says your library is from another
+version: tap **Build on this phone** (or build it on a PC with this version's tool, as in step 3, and copy both files to
+your folder). On PC, `MH4U.exe` says the same: press **Build the game code on this PC**, then **Build** (the tools are
+already there if you built it on this PC before). Your save, settings and control profiles stay as they are.
+
+1.0.2.6 brings MHGU for Android's online options, three rows of the MHXX port, fewer graphics built again, Mipmaps and
+less work for the renderer.
+
+### Online, as in MHGU for Android (gear, **Multiplayer**)
+
+- **Monster health** (a new page): the large monsters' health in the Gathering Hall's quests by the number of hunters on
+  the quest, one value each for 1, 2, 3 and 4 hunters (x1.00 is the game's, as it comes). It applies from the next quest.
+  In someone else's Gathering Hall its host's values are used, so everyone fights the same monster (between players of
+  this app; players on Azahar see the game's health).
+- **Caravan quests in the Gathering Hall** (on as it comes): at the hall's counter, L or R while the quest cards are shown
+  switches to the Caravan's quests (1 to 3 stars at the Low Rank counter, 4 to 10 at the High Rank one), to play them
+  together; L or R again, the hall's. One your save hasn't unlocked shows, but the game won't let you take it. Everyone
+  who joins needs this on too. Their large monsters' health: **Caravan quests in the Hall** (x2.00 as it comes, on the
+  **Monster health** page), then the hunters' value.
+- **Sync small monsters** (on as it comes): in a quest with others, the first hunter in an area runs its small monsters
+  and the others see the same ones in the same places. Before, each phone ran its own, so they were somewhere else on
+  each. Everyone needs it on; off, each one runs its own again. This is why the code library is new.
+
+### From the MHXX port
+
+- **Grass** (gear, **Graphics & Audio**, under **Effects**; on as it comes): off, the grass fields that cover the ground in
+  some maps aren't drawn, for a weak phone. It applies at once.
+- **Skip scenes with A** (gear, **Gameplay**, **Comforts**; on as it comes): while one of the game's scenes plays (the
+  story's, or one as you arrive somewhere new), A plays the rest of it in a moment. Everything in it still happens, in
+  order.
+- **Eat and drink faster** (gear, **Gameplay**, **Comforts**; off as it comes): potions, drinks and meat as fast as with the
+  Speed Eating skill, without having it; **Faster still** makes drinks even quicker. You still can't walk while drinking.
+  It takes the place of the two eating cheats earlier versions added to your cheats: they are taken out, and if one of
+  them was on, the comfort comes on the same way.
+
+### Graphics
+
+- **Fewer graphics built again:** the game loads its vertex programs over each other, so a program that came after a
+  longer one looked new, and the graphics that use it were built again while the picture waited. Now a program is known
+  by the part of it the game runs, and the picture is the same. The first start after the update builds the saved list
+  of graphics again, once.
+- **Mipmaps** (gear, **Graphics & Audio**; on as it comes): far textures are drawn from the smaller copies of them the
+  game keeps, with the game's own filters and level of detail, as the console draws them: far ground, walls and grass no
+  longer shimmer when the camera moves. Off: every texture at its full size, as before. It applies at once.
+- **Less work for the renderer:** the part of the drawing that runs on the processor does the same work in less time
+  (fewer checks and copies for each thing it draws), and before using an image the graphics card no longer waits for a
+  stage of work the renderer never gives it. The picture is the same. Where the processor held the renderer back, that
+  is more frames; on a phone that already reaches its screen's rate, nothing changes.
+
+### Fixed
+
+- **End the wait, online, now waits for everyone:** after a quest with others, holding ZL+ZR (gear, **Gameplay**, **End the
+  wait (held)**) ended the wait only for whoever held it: that player went on to the rewards while the others still
+  stood in the map, waiting. Now the wait ends once every player of this app in the quest has held the buttons, as the
+  option's help says and as in MHGU for Android. Alone, it still ends at once.
+- **Hubs on the default server:** the default hub server is now `meoli.viewdns.net`, run by Klark231, a player of the
+  community (not by this project), and it hosts MH4U's hubs. The one before, run by MHGU's players, only lists MHGU's
+  hubs: it answered that the app speaks another version and the app said it "did not answer", so MH4U's hubs never
+  worked there. If you kept the default, the app moves to the new one by itself; a server you typed stays as it is. A
+  server that doesn't host this game's hubs now says so (in **Check hub server**, when creating a hub and when joining
+  one) instead of "did not answer".
+- **PC, a folder with letters outside English:** with `MH4U.exe` in a folder whose path has letters such as é, ñ,
+  Cyrillic or Japanese, on a drive without short (8.3) file names (most drives other than C:), the game didn't read the
+  options it keeps in `user\mh4u.ini` (the comforts, the hunting aids, multiplayer and the rest) and played with their
+  defaults. It reads them now.
+
+## 1.0.2.5
+
+It installs over 1.0.2, and your code library stays valid: there's no need to build it again.
+
+1.0.2.5 is a small update: less work for the phone in every frame, and two fixes for 20:9 and 19.5:9 phones.
+
+- **Less work for the phone in every frame:** the game's 3D models were copied again for the graphics card in every
+  frame, although most of them don't change from one frame to the next. Now each one is copied once and used again
+  until the game changes it, and the picture is exactly the same: in the village about 1.3 MB of copies a frame are
+  gone, in a quest about 0.4 MB.
+- **The monsters' health bars no longer go under the FPS counter:** on 20:9 phones the counter at the top lay over the
+  bars. Where the two meet, the bars now go just under it; on narrower screens nothing changes.
+- **Move the HUD for touch** (new, on by default: gear, **Controls**, **Touch controls**): while the touch controls are
+  on the screen of a 20:9 or 19.5:9 phone, the map the game draws on the main screen (on an expedition, or when the Map
+  isn't among your touch screen panels) goes left of the buttons at the top right instead of under them. It can still
+  be moved in **Customize controls and HUD**. Off, or with a controller, the map is where the game puts it.
+
 ## 1.0.2
 
 Your code library stays valid: there's no need to build it again.
@@ -742,6 +1077,364 @@ MH4U for Android is free. Only the links khorne-hub gives are official: if you g
 came with ads, it isn't the official one. Check the APK's SHA-256 against the release's `.sha256` file.
 
 ## Español
+
+## 1.2.1
+
+Se instala encima de la 1.2, o la instala la app: desde la 1.2 la app oficial y la versión de PC oficial se
+actualizan solas (engranaje, **Sistema**, **Buscar ahora**). **No hace falta volver a crear el código del juego:** la
+librería de código es la de la 1.2. Desde la 1.1 o una anterior, se instala a mano: el MH4U pide crear el código
+del juego otra vez, una sola vez, como en la 1.2.
+
+Desde la app: si Play Protect pregunta, toca **Más detalles** y después **Instalar sin analizar** (o **Instalar
+de todos modos**, según el teléfono), o **Analizar app** si lo prefieres; si frenó la instalación, **Reintentar** en
+la pantalla de la app vuelve a preguntar sin descargar nada.
+
+### Nuevo
+
+- **Rueda de objetos:** elige dónde se abre y qué tamaño tiene. En **Personalizar controles y HUD**, arrastra la vista
+  previa del anillo adonde quieras y cambia su tamaño (50–120 %), o ajusta **Tamaño de la rueda** y su posición
+  horizontal y vertical en **Controles** › **Botones en la pantalla** (cómodo con mando o teclado). **Restablecer** la
+  vuelve al centro y al 100 %. Su botón se sigue moviendo y agrandando como cualquier control. Mientras no lo muevas, el
+  botón ahora queda junto a la barra de objetos, siempre entero en la pantalla.
+
+## 1.2
+
+Se instala encima de la 1.1. **El MH4U pide crear el código del juego otra vez, una sola vez:** Crear en este teléfono,
+o en la PC. Tu partida no se toca.
+
+La 1.2 trae la rueda de objetos, los colores **Por golpe** de los números de daño, un hilo del juego más liviano, la
+actualización desde la app, khorne-ports para tus partidas, la búsqueda en las salas públicas, el ícono y el color
+propios del MH4U (violeta) y los arreglos de lo que reportaron en #mh-bug-reports después de la 1.1. La librería de código cambia por los colores
+Por golpe y el hilo del juego (un id nuevo): al arrancar, la app muestra la pantalla de la librería; toca **Crear en
+este teléfono** (o créala de nuevo en la PC, como en el paso 3 del README). En PC, descomprime `MH4U-PC-1.2.zip` encima
+de tu carpeta del MH4U y toca **Crear el código del juego en esta PC** cuando lo pida. Tu partida, tus ajustes y tus
+perfiles de controles quedan como están; en PC tu partida queda en `%APPDATA%\MH4U`. Esta todavía se instala a mano;
+desde la 1.2, la app oficial y la versión de PC oficial se pueden actualizar solas.
+
+
+### Nuevo: controles
+
+- **Rueda de objetos** (engranaje, **Controles**, **Botones en la pantalla**, **Rueda de objetos**, viene apagada): la
+  bolsa como un anillo de 8 lugares, cada objeto siempre en la misma dirección, con los íconos, nombres y cantidades del
+  juego. Se abre con su botón (mantener y deslizar hasta un objeto, o tocar y tocar un objeto), con una pulsación larga
+  en la barra de objetos, con una tecla en PC (G, con el ratón) o con un botón del mando que elijas (con la palanca
+  derecha). **Usar el objeto elegido en la rueda** (viene apagado) lo usa en el acto.
+- **Perfiles de controles de otro port** (engranaje, **Controles**, **Perfiles de controles**, un perfil, **Importar de
+  otro juego**): un perfil del port de MHGU, MHXX o MH3U que esté en este equipo (`Documents/<juego>/profiles`, la
+  carpeta de khorne-ports, o un .zip que hizo su **Exportar**) pasa a este; se listan los controles que este juego no
+  tiene. Cada port deja una copia de sus perfiles en `Documents/<juego>/profiles` para los otros.
+- **La carrera trabada sigue** después de abrir y cerrar un menú (controles táctiles): la carrera trabada de la palanca y
+  el botón de correr solo la retoman al cerrarse el menú. Con el menú abierto, la palanca mueve su cursor.
+
+### Nuevo: ayudas de caza y velocidad
+
+- **Color de los números de daño: Por golpe** (engranaje, **Gráficos y audio**, **Pantalla y HUD**, **Ayudas de
+  caza**): el color de cada golpe como lo calculó el juego, como en los otros ports: punto débil naranja, golpe normal
+  blanco, parte dura gris con chispas, el elemento como un segundo número más chico de su color, una chispa roja en un
+  crítico y una línea azul en un golpe débil.
+- **Un hilo del juego más liviano:** el id del hilo y la copia de palabras del juego los hace la app, con los mismos
+  resultados; las llamadas al sistema de cada cuadro bajan de unas 830 a unas 50.
+- **El ícono y el color propios del MH4U:** hasta la 1.1 la app tenía el ícono y los colores del MHGU. Ahora tiene su
+  propio ícono, y toda su interfaz (las opciones, los controles táctiles y su editor, el chat, los avisos, las pantallas
+  de la app y las de PC) pasa al color del MH4U, violeta con el dorado del ícono, como los ports de MHXX y MH3U tienen
+  los suyos.
+
+### Nuevo: la actualización, tus partidas, en línea
+
+- **Actualizar desde la app** (solo la app oficial, Android y PC): cuando sale una versión nueva, la app la muestra al
+  arrancar con su tamaño y **Ver cambios**; **Actualizar** la descarga de Releases de este proyecto, comprueba su
+  SHA-256 y que esté firmada con la clave oficial, copia tu partida a las copias de respaldo y la instala (engranaje,
+  **Sistema**, **Buscar ahora** busca en el acto). Android te pide confirmar, y la primera vez que dejes a la app
+  instalar apps. Si Play Protect pregunta, toca **Más detalles** y después **Instalar sin analizar** (o **Instalar de
+  todos modos**, según el teléfono), o **Analizar app** si lo prefieres; si frenó la instalación, **Reintentar** en la
+  pantalla de la app vuelve a preguntar sin descargar nada. En PC (**F1**, **Sistema**, **Buscar ahora**) se comprueba el
+  zip, el juego se cierra, `MH4U-updater.exe` pone los archivos nuevos (nunca tus partidas, ajustes, mods ni el código
+  del juego; si algo falla, todo vuelve como estaba) y el juego se abre otra vez. Una copia firmada con otra clave sigue
+  con el aviso que abre la página de la versión.
+- **khorne-ports** (engranaje, **Sistema**, **Tu partida**, **Carpeta de partidas**, **Usar khorne-ports
+  (sincronizar)**; Android y PC): una carpeta para las partidas de todos los ports, `khorne-ports/MH4U`, para que una app
+  de sincronización la lleve entre tus PC y teléfonos. Antes se copia y se comprueba tu partida, con un respaldo. Si la
+  carpeta ya tiene otra partida, se muestran las dos y eliges. Si otro port ya usa khorne-ports, el inicio lo ofrece.
+  **Sincronizar entre dispositivos** explica el resto.
+- **Salas públicas** (engranaje, **Multijugador**): todas las salas de este juego, no solo 40, con **Buscar** (parte del
+  nombre de una sala o de su anfitrión), **Mostrar** (con lugar libre, sin contraseña) y páginas de 10. Solo aparecen
+  las salas de MH4U (de América y de Europa).
+- **Límite de calor: Sin límite** (engranaje, **Gráficos y audio**, y la pantalla de creación), además de Normal y Alto
+  (ventilador), con su aviso en rojo: el equipo puede calentarse mucho y gastar mucha más batería. Bajo tu riesgo.
+
+### Arreglado
+
+- **Un botón combinado A+X+R corriendo** hacía primero X y A y un momento después R: ahora los tres juntos, como con R
+  mantenido.
+- **El juego se cerraba en cada arranque después de prender un truco** (uno hecho para otra versión del juego, como
+  "All Item Box Items x99 (Game Version 1.0 Rom)"): la pantalla de error dice que había un truco encendido y ofrece
+  **Apagar los trucos y volver a abrir**.
+- **Placas Confirmar y Volver:** un toque rápido ya no se pierde.
+- **Las líneas del chat en japonés** (de un jugador del MHXX) salían como cuadros: ahora sus kana en romaji (las fuentes
+  de la app no tienen japonés).
+
+## 1.1
+
+Se instala encima de la 1.0.2.7. **No hace falta volver a crear el código del juego.**
+
+La 1.1 trae las sugerencias elegidas de #mh-suggestions y los arreglos de lo que reportaron en #mh-bug-reports después de
+la 1.0.2.7. La librería de código es la misma de la 1.0.2.6 y la 1.0.2.7. En el teléfono, instálala encima de la app que
+tienes: tu partida, tus ajustes, tus perfiles de controles y tu librería quedan como están. En PC, descomprime
+`MH4U-PC-1.1.zip` encima de tu carpeta del MH4U: el código del juego que creaste sigue sirviendo, y tu partida queda en
+`%APPDATA%\MH4U`.
+
+### Nuevo: controles
+
+- **Una imagen en cada botón:** las pestañas del pad del menú (L y R) y SELECT también llevan imagen, y el editor mueve
+  y cambia el tamaño de las pestañas y de SELECT por separado.
+- **Juegos de imágenes, por nombre y por arma:** una imagen con el nombre de un botón va sola a ese botón al agregarla:
+  `<botón>.png`, como `attack.png`, `dodge.png`, `guard.png`, `sheathe.png`, `stick.png`, `stick_knob.png`,
+  `menupad.png`, `ml.png` o `combo1.png` (la ventana **Imagen** del editor dice el nombre de cada botón). Con un arma
+  adelante, `<arma>-<botón>.png`, se ve solo con esa arma en la mano: `gs`, `ls`, `sns`, `db`, `hammer`, `hh`, `lance`,
+  `gl`, `sa`, `cb`, `ig`, `lbg`, `hbg`, `bow` (por ejemplo `gs-attack.png`, `bow-fire.png`). En Android la pantalla de
+  imágenes agrega una carpeta entera de una vez; en PC eliges varios archivos. Los nombres son los mismos en los ports
+  de MHGU, MHXX, MH4U y MH3U, así un juego se puede compartir; exporta un perfil para compartirlo con sus imágenes.
+- **Letras sobre una imagen:** **Letras** de cada botón (en la ventana **Imagen**) dibuja sus letras, como "A+X", sobre
+  tu imagen.
+- **Perfiles de controles con nombre:** la página de un perfil tiene **Nombre**, y el nombre se ve en las listas (Arco,
+  Lanza, Emulador...).
+- **Botón de correr solo** (engranaje, **Controles**, **Botones en la pantalla**, viene apagado): un toque arranca una
+  carrera que sigue sola; otro toque, la palanca, el arma o un menú la terminan.
+- **ZR abre el chat en los pueblos:** la ZR táctil en un pueblo abre el chat con el teclado, para escribir una línea en
+  el acto. En una misión sigue siendo la patada.
+- **El pad del menú con la opacidad de los controles:** en el modo de pantalla única, el pad del menú y sus pestañas se
+  dibujaban con un tercio de la fuerza sobre los menús del juego, y costaba verlos.
+- **Confirmar y Volver en menús** (engranaje, **Controles**, **Botones en la pantalla**, viene activado): con un menú
+  del juego abierto y la pantalla táctil oculta, dos placas, **Volver (B)** y **Confirmar (A)**. No salen donde la
+  pantalla ya tiene esos botones; con la pantalla única de este port van abajo a la izquierda, junto a su línea de ayuda.
+
+### Nuevo: gráficos
+
+- **SGSR 1** en el **Filtro de escalado** (engranaje, **Gráficos y audio**): Snapdragon Game Super Resolution 1 agranda
+  la pantalla de arriba en una sola pasada, más liviano que FSR 1, en cualquier GPU. **Nitidez de SGSR 1** elige qué
+  tan nítidos quedan los bordes (80 % de fábrica). En el teléfono el filtro también tiene **Píxeles nítidos**, como en
+  PC.
+- **Resolución 3D por encima de la pantalla:** 125, 150 y 200 % (supersampling), en rojo y con un aviso: más GPU y
+  memoria; puede bajar los FPS, calentar el teléfono o cerrar el juego, bajo tu responsabilidad.
+- **Viñeta** (engranaje, **Gráficos y audio**, **Color**, viene apagada): las esquinas de la pantalla de arriba más
+  oscuras, de 0 a 100. Nunca sobre la pantalla táctil ni el menú de la app.
+- **Límite de calor** (Android; engranaje, **Gráficos y audio**, y en la pantalla de creación, el mismo ajuste):
+  **Normal**, como viene, para teléfonos, o **Alto (ventilador)**, con un aviso, solo para equipos con ventilador como
+  las consolas portátiles. Con Alto el juego no manda sus hilos a los núcleos de ahorro y sube los relojes antes, y la
+  creación en el teléfono aguanta un escalón de calor más y pausa con la batería a 52 °C en vez de 47 °C. En un
+  teléfono sin ventilador puede calentarse demasiado y gastar la batería más rápido.
+- **Tamaño del contador de FPS:** Chico, Mediano (como viene) o Grande, como en el port de MHGU.
+
+### Nuevo: ayudas de caza, en línea, tus archivos
+
+- **Árbol de armas: mostrar lo que sigue** (engranaje, **Gráficos y audio**, **Pantalla y HUD**, **Ayudas de caza**,
+  viene apagado): el árbol de armas nombra cada mejora de la línea, con sus datos y materiales, en vez de un "?"
+  después del paso siguiente.
+- **Invitar desde el chat:** las opciones del chat (su engranaje) tienen **Invitar a esta sala**, y tus amigos entran
+  con un toque. **Entrar a esta sala** sale solo en las líneas de este juego, y el chat nombra los juegos igual en
+  los cuatro ports.
+- **Una pregunta por los mods antes de jugar en línea** (engranaje, **Multijugador**, **Avisar de los mods**, viene
+  activado): una vez por sesión, antes de entrar o crear una sala o un hub, nombra los mods y trucos que tienes activos
+  (los demás cazadores ven lo que cambian): **Apagar los trucos y seguir**, **Seguir con ellos** o **Cancelar**. Nunca
+  te impide jugar en línea.
+- **La ventana del chat** cambia de tamaño desde cualquiera de las dos esquinas de abajo, cada una del tamaño de un
+  pulgar.
+- **Copia de tu partida** (Android): en el primer arranque después de instalar o actualizar, y una vez por día mientras
+  tu partida está en la carpeta propia de la app (desinstalar la borra), una copia va a `Documents/MH4U/backups` (sin
+  acceso a esa carpeta, a `save_backups` de la app). Se guardan las últimas 5 de cada tipo.
+- **Carpeta visible** (Android; en la pantalla de creación): `Documents/MH4U`, o una carpeta que elijas, guarda las
+  descargas del creador (`tools`: Python y Zig no se vuelven a bajar después de **Borrar las herramientas**, de
+  reinstalar, o en otro teléfono con una copia de la carpeta), copias de los registros (`logs`) y las copias de tu
+  partida (`backups`). Android/data no se puede abrir en la mayoría de los teléfonos; esta carpeta se abre con
+  cualquier administrador de archivos. Necesita acceso a todos los archivos (Android 11 o más nuevo) o el permiso de
+  almacenamiento (Android 10 o más viejo); sin él todo queda en la carpeta de la app, como antes.
+
+### Arreglado
+
+- **El teclado del teléfono cerraba el juego en Android 10 y 11** (el chat, el nombre de un hub local, el nombre del
+  personaje): la primera tecla llamaba a algo que Android tiene recién desde la 12. A confirmar en esos teléfonos.
+- **Mapear un mando:** mientras se mapeaba, la A del mando hacía de Volver y la B elegía Omitir. El menú ya no lee el
+  mando que estás mapeando.
+- **30 FPS se sentía entrecortado en Android 12 o más nuevo:** la app le pedía 30 Hz a la pantalla, y algunos teléfonos
+  pasaban de 30 a 60 Hz cada tanto. Ahora nunca pide menos de 60 Hz, como el modo de pantalla que elige la app.
+- **Adreno 610 más lenta desde la 1.0.2.7 (30 → 20 FPS):** el piso de 3x de la Corrección de Adreno se aplica solo con
+  sus drivers V@05xx, donde se perdía la GPU; con un driver más nuevo (V@0615) la resolución 3D es la que eliges. El
+  registro dice el driver.
+- **En línea, Sincronizar monstruos chicos:** cada monstruo pequeño recupera su estado cuando sales caminando de una
+  zona, de 5 a 35 cuadros antes de que el juego los suelte (antes, al cambiar la zona, que podía ser tarde). A confirmar
+  por quienes todavía veían el cierre en línea.
+- **Pantalla única, un cierre en una cacería** ("interpreting 005DEB68 ... not recompiled code", issues #114 y #115): la
+  pantalla única llamaba a una función del juego que una librería de código puede no tener. Ahora solo llama a las que
+  la librería tiene, y el registro lo dice.
+- **La pantalla de creación y los avisos:** el texto de un botón ya no se corta; el botón crece con él.
+
+## 1.0.2.7
+
+La 1.0.2.7 arregla lo que reportaron en #mh-bug-reports después de la 1.0.2.6. **No hace falta volver a crear el código
+del juego:** la librería de código es la misma de la 1.0.2.6. En el teléfono, instálala encima de la app que tienes: tu
+partida, tus ajustes, tus perfiles de controles y tu librería quedan como están. En PC, descomprime
+`MH4U-PC-1.0.2.7.zip` encima de tu carpeta del MH4U: el código del juego que creaste para la 1.0.2.6 sigue sirviendo, y
+tu partida queda en `%APPDATA%\MH4U`.
+
+
+### Arreglado
+
+- **En línea, un cierre al cambiar de zona con Sincronizar monstruos chicos activado:** la sincronización dejaba sus
+  marcas en los monstruos chicos de la zona de la que salías, y el juego podía cerrarse al descargarlos. Ahora solo se
+  sincronizan los monstruos chicos de tu propia zona, solo mientras hay otro cazador ahí, y cada uno recupera su estado
+  apenas sales. Sincronizar monstruos chicos sigue activado como viene.
+- **Pantalla única con la táctil oculta se sentía trabada:** en una misión, la app a veces tomaba una imagen de la
+  pantalla de arriba por una de la táctil oculta y la dejaba afuera, así que más o menos 1 cuadro de cada 4 repetía el
+  anterior. Ahora esas imágenes se dibujan: a 30 FPS los tirones largos (de más de 50 ms) son de 2 a 4 veces menos, tan
+  parejo como con la táctil a la vista.
+- **El contador de FPS dice las imágenes que ves:** cuando llegan a la pantalla menos de las que hace el juego, muestra
+  las dos cosas, por ejemplo "30 FPS (21 mostrados)".
+- **Adreno 618 y Adreno 610 con el driver del sistema (Vulkan 1.1):** el 618 dibujaba barras y bloques de colores sobre
+  la imagen 3D con una resolución 3D baja (#112), y los 610 se cerraban por GPU perdida, casi siempre a 1x o 2x. Ahora
+  los dos tienen el piso de 3x de la Corrección de Adreno, como el 619. En el 610 cuesta algo de velocidad: si tu
+  teléfono no muestra barras y no se cierra, puedes apagarla (engranaje, **Gráficos y audio**, **Avanzado**,
+  **Corrección de Adreno**: No). Un driver propio (Turnip) no cambia.
+- **PowerVR GM9446, pantalla negra con sonido:** sus búferes de imagen compartidos llegaban vacíos, así que ahora las
+  pantallas llegan a la pantalla del teléfono como píxeles leídos. A confirmar por quienes tienen esa GPU.
+- **Huawei Maleoon 910, un cierre mientras se arman los gráficos:** su compilador cerraba el juego al armar varios
+  gráficos a la vez; ahora se arman de a uno, como en PowerVR.
+- **Un menú que titilaba o mostraba una imagen vieja:** un menú que cambia pocos bytes de lo que dibuja (las
+  estadísticas del arma, por ejemplo) podía pasar sin que se notara el cambio. Ahora las piezas chicas se comparan
+  enteras.
+- **Hubs con datos móviles:** el nombre del servidor de hubs se busca con tiempo límite (si no responde, se usa la última
+  dirección que anduvo), se prueban todas las direcciones, un intento fallido se repite a los 5, 10 y 20 segundos y
+  después cada 30, y el registro dice por qué falló.
+- **Crear en este teléfono y el calor:** un teléfono caliente ahora crea más despacio (menos trabajos a la vez) en vez de
+  pausar para siempre. Solo pausa con la batería a 47 °C, hasta 5 minutos, y **Seguir igual** sigue en el acto. Si
+  Android detiene la app durante la creación, vuelve a empezar sola (hasta 3 veces), y al abrir la app de nuevo.
+- **Lo que escribes no va al registro:** mientras escribes, el registro ya no anota las teclas, y nunca letras, números ni
+  signos.
+- **Las barras del sistema se vuelven a ocultar después de una notificación,** en los teléfonos donde quedaban a la vista:
+  cuando el juego recupera el foco, o en 3 segundos como mucho (no en ventana ni en pantalla dividida).
+- **Mandos:** uno que se llama "Consumer Control" pero tiene sticks y ABXY cuenta como mando, y un mando en modo teclado
+  se avisa.
+- **Quitar un mando mientras juegas ya no cierra el juego.**
+- **Táctil, deslizar de R a X:** la espera después de R ahora alcanza (700 ms) para el kinsecto de la Glaive insecto, y
+  solo con la Glaive insecto: con cualquier otra arma, deslizar desde R aprieta el botón siguiente en el acto.
+- **Táctil, las flechas de la barra de objetos** traen cada una el objeto de su lado (estaban al revés).
+- **Táctil, R mientras corres:** un control que aprieta R mientras la carrera del stick lo mantiene llega al juego como
+  una pulsación nueva.
+- **Árbol de armas de la herrería, Mejorar:** el arma que se muestra es la que la herrería tiene elegida.
+- **Mover el HUD:** las barras de vida de los monstruos se arrastran desde donde se dibujan.
+- **Archivos del juego:** una copia cifrada o cortada se avisa antes de crear, con qué hacer, y una librería hecha para
+  otro juego, versión o actualización lo dice.
+- **PC:** en Proton o Wine (Steam Deck, Linux) el creador del código del juego corre desde una carpeta propia y dice
+  claro cuando no puede correr; donde el sistema no tiene la espera del refresco vertical, el ritmo sigue la frecuencia
+  del monitor; y una ventana que queda negra un minuto pasa a mostrar la imagen de otra forma.
+- **Pantalla única:** la Información del jugador se ve chica arriba a la izquierda, y el panel de intercambio del Wycoon
+  entero (a confirmar).
+- **Imagen ancha, la herrería:** debajo de la lista de una tienda la imagen 3D mantiene el tamaño de la consola, así el
+  arma se dibuja en su recuadro.
+- **Generación de cuadros, una mancha al lado del cazador en movimiento:** donde el cazador o un monstruo se mueve para
+  un lado y el suelo para otro, cada píxel de la imagen hecha ahora toma el movimiento que le corresponde, así el suelo
+  ya no se arrastra con ellos. Con las mismas imágenes, alrededor de una quinta parte menos de zonas mal hechas.
+- **Adreno 650 y otras con un driver del sistema con Vulkan 1.1, rectángulos en el resplandor (bloom):** ahora cada
+  pasada cubre su imagen entera. A confirmar por quienes tienen esa GPU.
+- **De vuelta al driver de GPU del sistema después de uno propio** salía la pantalla de error hasta borrar a mano
+  `user/cache/pipelines/driver-*.bin`: ahora las pipelines que guarda el driver quedan para el driver que las hizo, y el
+  archivo de otro driver se borra solo. El primer arranque después de actualizar las vuelve a hacer una vez.
+- **Pantalla de archivos del juego después de actualizar:** el aviso de una librería de código de otra versión ahora
+  dice por qué (cada versión trae su propio código del juego) y te lleva a **Crear en este teléfono**.
+- **Registros:** menos líneas repetidas (el "Not connected yet" de la red local unas pocas veces, las direcciones que
+  faltan en una sola línea), y un minuto sin imagen con el juego ocupado dice dónde estaba el juego.
+
+## 1.0.2.6
+
+**Crea tu librería de código de nuevo.** A diferencia de la 1.0.2.5, esta versión necesita una nueva: ahora los
+monstruos chicos se sincronizan en línea (más abajo), y eso cambia el código del juego. La primera vez que abres la
+1.0.2.6, la app dice que tu librería es de otra versión: toca **Crear en este teléfono** (o créala en una PC con la
+herramienta de esta versión, como en el paso 3, y copia los dos archivos a tu carpeta). En PC, `MH4U.exe` dice lo mismo:
+toca **Crear el código del juego en esta PC** y después **Crear** (las herramientas ya están si la creaste en esta PC
+antes). Tu partida, tus ajustes y tus perfiles de controles quedan como están.
+
+La 1.0.2.6 trae las opciones en línea del MHGU para Android, tres filas del port del MHXX, menos gráficos armados de
+nuevo, Mipmaps y menos trabajo para el renderer.
+
+### En línea, como en el MHGU para Android (engranaje, **Multijugador**)
+
+- **Vida de los monstruos** (una página nueva): la vida de los monstruos grandes en las misiones del Gathering Hall según
+  la cantidad de cazadores en la misión, un valor para 1, 2, 3 y 4 cazadores (x1.00 es la del juego, como viene). Se
+  aplica desde la próxima misión. En el Gathering Hall de otro se usan los valores de su anfitrión, así todos pelean
+  contra el mismo monstruo (entre jugadores de esta app; quien juega con Azahar ve la vida del juego).
+- **Misiones de la Caravana en el Gathering Hall** (activado como viene): en el mostrador del Hall, L o R con las tarjetas
+  de misiones a la vista cambia a las misiones de la Caravana (de 1 a 3 estrellas en el mostrador de rango bajo, de 4 a 10
+  en el de rango alto), para jugarlas juntos; L o R otra vez, las del Hall. Una que tu partida no desbloqueó se ve, pero el
+  juego no te deja tomarla. Todos los que se unan necesitan esto activado. La vida de sus monstruos grandes: **Misiones de
+  la Caravana en el Hall** (x2.00 como viene, en la página **Vida de los monstruos**) y después el valor de los cazadores.
+- **Sincronizar monstruos chicos** (activado como viene): en una misión con otros, el primer cazador que llega a una zona
+  mueve sus monstruos chicos y los demás ven los mismos en los mismos lugares. Antes cada teléfono movía los suyos, así
+  que estaban en otro lugar en cada uno. Todos lo necesitan activado; apagado, cada uno mueve los suyos otra vez. Por esto
+  la librería de código es nueva.
+
+### Del port del MHXX
+
+- **Pasto** (engranaje, **Gráficos y audio**, debajo de **Efectos**; activado como viene): apagado, no se dibujan los
+  campos de pasto que cubren el suelo en algunos mapas, para un teléfono débil. Se aplica al momento.
+- **Saltar escenas con A** (engranaje, **Juego**, **Comodidades**; activado como viene): mientras se ve una escena del
+  juego (de la historia, o al llegar a un lugar nuevo), A muestra el resto en un momento. Todo lo que pasa en ella sigue
+  pasando, en orden.
+- **Comer y beber más rápido** (engranaje, **Juego**, **Comodidades**; apagado como viene): pociones, bebidas y carne tan
+  rápido como con la habilidad Comer rápido, sin tenerla; **Más rápido aún** acelera todavía más las bebidas. Igual no se
+  puede caminar mientras bebes. Reemplaza a los dos trucos para comer que las versiones anteriores sumaban a tus trucos:
+  se sacan, y si uno estaba activado, la comodidad queda activada igual.
+
+### Gráficos
+
+- **Menos gráficos armados de nuevo:** el juego carga sus programas de vértices uno encima del otro, así que un programa
+  que venía después de uno más largo parecía nuevo, y los gráficos que lo usan se volvían a armar mientras la imagen
+  esperaba. Ahora un programa se reconoce por la parte que el juego ejecuta, y la imagen es la misma. El primer inicio
+  después de actualizar vuelve a armar la lista guardada de gráficos, una vez.
+- **Mipmaps** (engranaje, **Gráficos y audio**; activado como viene): las texturas lejanas se dibujan con las copias más
+  pequeñas que el juego trae de ellas, con los filtros y el nivel de detalle del propio juego, como las dibuja la
+  consola: el suelo, las paredes y el pasto lejanos ya no titilan al mover la cámara. Apagado: cada textura a su tamaño
+  completo, como antes. Se aplica al momento.
+- **Menos trabajo para el renderer:** la parte del dibujo que corre en el procesador hace el mismo trabajo en menos tiempo
+  (menos comprobaciones y copias por cada cosa que dibuja), y antes de usar una imagen la tarjeta gráfica ya no espera a
+  una etapa de trabajo que el renderer nunca le da. La imagen es la misma. Donde el procesador frenaba al renderer, son
+  más cuadros; en un teléfono que ya llega a la frecuencia de su pantalla no cambia nada.
+
+### Arreglado
+
+- **Terminar la espera, en línea, ahora espera a todos:** después de una misión con otros, mantener ZL+ZR (engranaje,
+  **Juego**, **Terminar la espera (mantener)**) terminaba la espera solo de quien los mantenía: ese jugador pasaba a las
+  recompensas mientras los demás seguían parados en el mapa, esperando. Ahora la espera termina cuando todos los
+  jugadores de esta app en la misión mantuvieron los botones, como dice la ayuda de la opción y como en el MHGU para
+  Android. Solo, sigue terminando en el acto.
+- **Hubs con el servidor predeterminado:** el servidor de hubs predeterminado ahora es `meoli.viewdns.net`, que mantiene
+  Klark231, un jugador de la comunidad (no este proyecto), y aloja los hubs del MH4U. El de antes, que mantienen
+  jugadores del MHGU, solo lista los hubs del MHGU: respondía que la app usa otra versión y la app decía que "no
+  respondió", así que los hubs del MH4U nunca anduvieron ahí. Si dejaste el predeterminado, la app pasa sola al nuevo;
+  un servidor que escribiste queda como está. Un servidor que no aloja los hubs de este juego ahora lo dice (en
+  **Comprobar el servidor de hubs**, al crear un hub y al entrar a uno) en vez de "no respondió".
+- **PC, una carpeta con letras que no son del inglés:** con `MH4U.exe` en una carpeta cuya ruta tiene letras como é, ñ,
+  cirílicas o japonesas, en un disco sin nombres cortos (8.3) de archivo (casi todos los que no son C:), el juego no leía
+  las opciones que guarda en `user\mh4u.ini` (las comodidades, las ayudas de caza, el multijugador y el resto) y jugaba
+  con las que vienen por defecto. Ahora las lee.
+
+## 1.0.2.5
+
+Se instala encima de la 1.0.2, y tu librería de código sigue sirviendo: no hace falta crearla de nuevo.
+
+La 1.0.2.5 es una actualización chica: menos trabajo para el teléfono en cada cuadro, y dos arreglos para los teléfonos
+20:9 y 19,5:9.
+
+- **Menos trabajo para el teléfono en cada cuadro:** los modelos 3D del juego se volvían a copiar para la placa de video
+  en cada cuadro, aunque casi todos no cambian de un cuadro al siguiente. Ahora cada uno se copia una vez y se vuelve a
+  usar hasta que el juego lo cambia, y la imagen es exactamente la misma: en el pueblo se ahorran unos 1,3 MB de copias
+  por cuadro, en una misión unos 0,4 MB.
+- **Las barras de vida de los monstruos ya no quedan debajo del contador de FPS:** en los teléfonos 20:9 el contador de
+  arriba tapaba las barras. Donde se juntan, las barras ahora van justo debajo de él; en pantallas más angostas no
+  cambia nada.
+- **Acomodar el HUD para el táctil** (nuevo, activado por defecto: engranaje, **Controles**, **Controles táctiles**):
+  mientras los controles táctiles están en la pantalla de un teléfono 20:9 o 19,5:9, el mapa que el juego dibuja en la
+  pantalla principal (en una expedición, o cuando el Mapa no está entre tus paneles de la pantalla táctil) va a la
+  izquierda de los botones de arriba a la derecha en vez de quedar debajo. Se sigue pudiendo mover en **Personalizar
+  controles y HUD**. Desactivado, o con un mando, el mapa queda donde lo pone el juego.
 
 ## 1.0.2
 

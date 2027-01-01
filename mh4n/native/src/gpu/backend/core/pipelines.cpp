@@ -1,4 +1,8 @@
 // Binding sets and pipelines (N2-26).
+#include <algorithm>
+#include <mutex>
+#include <vector>
+
 #include <fmt/format.h>
 
 #include "gpu/backend/core/impl.h"
@@ -75,6 +79,10 @@ Result<std::shared_ptr<BindingSet>> MakeBindingSet(const std::shared_ptr<Backend
     auto impl = std::make_unique<BindingSet::Impl>();
     impl->backend = backend;
     impl->desc = desc;
+    impl->shape_id = SetShapeId(desc);
+    impl->dynamic_count = static_cast<u32>(std::count_if(desc.slots.begin(), desc.slots.end(), [](const BindingSlot& s) {
+        return s.type == BindingType::UniformBufferDynamic;
+    }));
     impl->set = backend->device_owner->createDescriptorSet(
         ::plume::RenderDescriptorSetDesc(ranges.data(), static_cast<uint32_t>(ranges.size())));
     if (impl->set == nullptr || static_cast<::plume::VulkanDescriptorSet*>(impl->set.get())->vk == VK_NULL_HANDLE) {
@@ -84,6 +92,28 @@ Result<std::shared_ptr<BindingSet>> MakeBindingSet(const std::shared_ptr<Backend
 }
 
 } // namespace core
+
+u32 SetShapeId(const BindingSetDesc& desc) {
+    static std::mutex mutex;
+    static std::vector<BindingSetDesc> known;
+    std::lock_guard lock(mutex);
+    for (size_t i = 0; i < known.size(); ++i) {
+        if (known[i] == desc) return static_cast<u32>(i + 1);
+    }
+    known.push_back(desc);
+    return static_cast<u32>(known.size());
+}
+
+u32 SetShapesId(const std::vector<BindingSetDesc>& sets) {
+    static std::mutex mutex;
+    static std::vector<std::vector<BindingSetDesc>> known;
+    std::lock_guard lock(mutex);
+    for (size_t i = 0; i < known.size(); ++i) {
+        if (known[i] == sets) return static_cast<u32>(i + 1);
+    }
+    known.push_back(sets);
+    return static_cast<u32>(known.size());
+}
 
 // ---- BindingSet ----------------------------------------------------------------------------------
 
@@ -278,6 +308,8 @@ Result<std::shared_ptr<Pipeline>> Backend::CreateGraphicsPipeline(const Graphics
     auto impl = std::make_unique<Pipeline::Impl>();
     impl->backend = impl_->shared_from_this();
     impl->sets = desc.sets;
+    impl->sets_id = SetShapesId(desc.sets);
+    for (const BindingSetDesc& s : desc.sets) impl->set_shape_ids.push_back(SetShapeId(s));
     impl->layout = core::MakePipelineLayout(backend, desc.sets);
     if (impl->layout == nullptr) {
         return Error{where + "the pipeline layout could not be made"};
@@ -315,6 +347,8 @@ Result<std::shared_ptr<Pipeline>> Backend::CreateComputePipeline(const ComputePi
     impl->backend = impl_->shared_from_this();
     impl->compute = true;
     impl->sets = desc.sets;
+    impl->sets_id = SetShapesId(desc.sets);
+    for (const BindingSetDesc& s : desc.sets) impl->set_shape_ids.push_back(SetShapeId(s));
     impl->layout = core::MakePipelineLayout(backend, desc.sets);
     if (impl->layout == nullptr) {
         return Error{where + "the pipeline layout could not be made"};

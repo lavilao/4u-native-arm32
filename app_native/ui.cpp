@@ -25,6 +25,7 @@
 #include "pc_input.h"  // (the PC's list of the controls: pc/pc_input.cpp)
 #endif
 #include "weapon_tree_ui.h"
+#include "item_wheel_ui.h"
 
 namespace {
 
@@ -238,7 +239,7 @@ bool ui_event(const SDL_Event& e, const UiScreens& screens) {
     // (Android's Back, the key or the gesture: the town's list or large touch screen closes first, and the Smithy's
     // weapon tree)
     if (!g_settings_open && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat &&
-        (weapon_tree_back() || town_back()))
+        (item_wheel_back() || weapon_tree_back() || town_back()))
         return true;
     if (!g_settings_open && ((e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat) ||
                              (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE))) {
@@ -255,6 +256,7 @@ bool ui_event(const SDL_Event& e, const UiScreens& screens) {
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
         // (the town's list or its large touch screen: the touch controls are away, the module takes the fingers)
+        if (item_wheel_is_open() && item_wheel_event(e)) return true;  // (1.2: the item wheel: its own fingers)
         if (weapon_tree_is_open()) return weapon_tree_event(e);  // (1.0.2: over everything but the settings)
         if (town_busy()) return town_event(e);
         return touch_event(e, screens);
@@ -287,6 +289,7 @@ void ui_frame(int width, int height, const UiScreens& screens, bool controller) 
     if (!menu && !town_busy() && !weapon_tree_is_open() && !thanks) touch_frame(width, height, screens, controller, in);
     if (!menu && !thanks) town_frame(width, height, controller);
     if (!menu && !thanks) weapon_tree_frame(width, height, controller);  // (1.0.2: the Smithy's weapon tree)
+    if (!menu && !thanks) item_wheel_frame(width, height, screens.top);  // (1.2: the item wheel, over the controls)
     game_keyboard_frame(width, height, g_settings_open);
 #ifndef __ANDROID__
     pc_input_frame(width, height);  // (the list of the controls; the first starts' line)

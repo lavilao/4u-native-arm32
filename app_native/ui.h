@@ -31,6 +31,9 @@ struct UiGameState {
     int weapon_drawn = -1;
     // The weapon in hand: 0 a melee one (or not known), 1 a bow, 2 a bowgun (light or heavy): a layout of their own.
     int ranged = 0;
+    // (fix1208) the weapon in hand in a quest: its class, the game's uWeaponNN number (13 the insect glaive, 14 the charge
+    // blade), -1 not known
+    int weapon = -1;
     // The game's Bow Controls option: 0 Type 1 (X draws), 1 Type 2 (R draws).
     int bow_type = 0;
     // The item bar on the top screen, where a tap uses the item (Y) and a swipe turns the bar (L held with Y or A):

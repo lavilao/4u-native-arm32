@@ -9,7 +9,7 @@ struct PcDraft {
     int window_mode = 0;               // [Display] WindowMode: 0 borderless, 1 windowed, 2 fullscreen (pc_display.h)
     std::string fullscreen_mode;       // [Display] FullscreenMode: WxH@Hz, "" the desktop's
     bool vsync = true;                 // [Graphics] VSync
-    int upscale = 0;                   // [Graphics] Upscale: 0 smooth, 1 sharp, 2 nearest, 3 FSR 1 (1.0.2)
+    int upscale = 0;                   // [Graphics] Upscale: 0 smooth, 1 sharp, 2 nearest, 3 FSR 1 (1.0.2), 4 SGSR 1 (v11)
     int stats = 0;                     // [Graphics] PcStats: 0 off, 1 basic, 2 full (FpsCounter on with 1 and 2)
     std::string hud_anchor = "whole";  // mh4u.ini's hud_anchor: whole, 16:9, 21:9, 32:9
     std::string gpu;                   // [Graphics] Gpu: "" the renderer's own choice, else a part of a GPU's name

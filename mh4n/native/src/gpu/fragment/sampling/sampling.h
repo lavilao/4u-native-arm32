@@ -82,6 +82,9 @@ public:
     explicit SamplerCache(std::shared_ptr<rhi::Backend> backend) : backend_(std::move(backend)) {}
 
     rhi::Result<std::shared_ptr<rhi::Sampler>> Get(const SamplerParams& params);
+    // (render2) The same sampler, as the cache's own pointer (it keeps every sampler it made): the last few asked for are
+    // answered without the map's search and the shared pointer's two atomic operations (every texture of every draw).
+    rhi::Result<const rhi::Sampler*> GetRaw(const SamplerParams& params);
 
     size_t size() const { return samplers_.size(); }
     u64 creates() const { return creates_; }
@@ -90,6 +93,11 @@ public:
 private:
     std::shared_ptr<rhi::Backend> backend_;
     std::map<SamplerParams, std::shared_ptr<rhi::Sampler>> samplers_;
+    struct Recent {
+        SamplerParams params;
+        const rhi::Sampler* sampler = nullptr;
+    };
+    std::array<Recent, 4> recent_{};  // (GetRaw's, most recent first)
     u64 creates_ = 0;
     u64 hits_ = 0;
 };

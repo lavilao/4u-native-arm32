@@ -10,6 +10,14 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- 1.2, khorne-ports: the start's card says which of the other ports' apps are installed (no permission) -->
+    <queries>
+        <package android:name="com.mhgu.recomp" />
+        <package android:name="com.mhxx.native" />
+        <package android:name="com.mh4u.native" />
+        <package android:name="com.mh3u.native" />
+        <package android:name="com.nfsc.native" />
+    </queries>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Android 9 and 10: Settings -> Save folder writes the save in a folder the player chooses -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -22,6 +30,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 1.2: the in-app update (UpdateActivity, Updater): only the official app installs, only official versions of
+         itself, and Android asks the player each time -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- allowNativeHeapPointerTagging=false: the runtime turns host pointers into 32-bit guest addresses and does not
          expect the tag Android puts in the top byte of malloc's pointers on arm64.
@@ -170,6 +181,16 @@
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:screenOrientation="sensorLandscape"
             android:excludeFromRecents="true"
+            android:exported="false" />
+        <!-- 1.2: the in-app update's screen (the start's offer, Settings -> System -> Check now) and the install's
+             answers (only this app's own PendingIntent: not exported) -->
+        <activity android:name=".UpdateActivity"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <receiver android:name=".UpdateReceiver"
             android:exported="false" />
     </application>
 </manifest>

@@ -14,9 +14,12 @@
 #include "gpu/shader/vertex_shader.h"
 
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <optional>
 #include <span>
+#include <unordered_map>
 
 #include <fmt/format.h>
 
@@ -161,24 +164,72 @@ VertexShaderConfig MakeVertexShaderConfig(const pica::PicaState& state, const ve
                                           const ConfigOptions& options) {
     VertexShaderConfig config;
     const pica::ShaderSetup& vs = state.vs;
-    config.program_words = std::min(vs.biggest_program_size, kMaxProgramWords);
-    config.swizzle_words = std::min(vs.biggest_swizzle_size, kMaxSwizzleWords);
+    const u32 loaded_words = std::min(vs.biggest_program_size, kMaxProgramWords);
+    const u32 loaded_swizzle = std::min(vs.biggest_swizzle_size, kMaxSwizzleWords);
+    config.program_words = loaded_words;
+    config.swizzle_words = loaded_swizzle;
+    config.main_offset = pica::BitsOf(state.regs[pica::reg::kVs + pica::reg::kShaderMainOffset], 0, 16);
     // The words are hashed again only when they changed since the last draw that hashed them (their serial).
     struct Memo {
         u64 serial = 0;
         u32 words = 0;
         u64 hash = 0;
     };
-    thread_local Memo program_memo, swizzle_memo;
+    thread_local Memo program_memo, loaded_memo, swizzle_memo;
     const auto hash = [](Memo& memo, u64 serial, const u32* words, u32 count) {
         if (serial == 0 || memo.serial != serial || memo.words != count) {
             memo = Memo{serial, count, HashWords(words, count)};
         }
         return memo.hash;
     };
+    // (genperf) A program is keyed by the words it reads and the operand descriptors it names (ReachOf), not by every
+    // word ever loaded: the game loads its programs over each other from word 0, and the words a longer one left past a
+    // shorter one's end changed with the order they came in, so the same program got a new key again and again, each
+    // one a pipeline built while its draws were left out (pictures held): MH4U's saved vertex sources on the PC were 467
+    // for 21 programs, MHXX's Generations 741 for 23 (mhxn genperf found it). Its reach is worked out once per loaded
+    // words and entry point (the analysis of the decompiler, tens of microseconds), then by the words' serial.
+    // MH4N_PROGRAM_REACH=0: keyed by every word loaded, as before.
+    static const bool reach_on = [] {
+        const char* v = std::getenv("MH4N_PROGRAM_REACH");
+        return v == nullptr || *v != '0';
+    }();
+    if (reach_on && loaded_words > 0) {
+        struct ReachMemo {
+            u64 serial = 0;
+            u32 words = 0;
+            u32 main = ~0u;
+            std::optional<ProgramReach> reach;
+        };
+        thread_local ReachMemo last;
+        if (vs.program_serial == 0 || last.serial != vs.program_serial || last.words != loaded_words ||
+            last.main != config.main_offset) {
+            const u64 whole = hash(loaded_memo, vs.program_serial, vs.program_code.data(), loaded_words);
+            const u64 key = whole ^ ((static_cast<u64>(loaded_words) << 32 | config.main_offset) * 0x9E3779B97F4A7C15ull);
+            struct Known {
+                u64 whole = 0;
+                u32 words = 0, main = 0;
+                std::optional<ProgramReach> reach;
+            };
+            thread_local std::unordered_map<u64, Known> known;
+            auto it = known.find(key);
+            if (it == known.end() || it->second.whole != whole || it->second.words != loaded_words ||
+                it->second.main != config.main_offset) {
+                if (known.size() >= 4096) {
+                    known.clear();
+                }
+                Known k{whole, loaded_words, config.main_offset,
+                        ReachOf(std::span<const u32>(vs.program_code.data(), loaded_words), config.main_offset)};
+                it = known.insert_or_assign(key, std::move(k)).first;
+            }
+            last = ReachMemo{vs.program_serial, loaded_words, config.main_offset, it->second.reach};
+        }
+        if (last.reach) {
+            config.program_words = std::min(last.reach->words, loaded_words);
+            config.swizzle_words = std::min(last.reach->swizzle, loaded_swizzle);
+        }
+    }
     config.program_hash = hash(program_memo, vs.program_serial, vs.program_code.data(), config.program_words);
     config.swizzle_hash = hash(swizzle_memo, vs.swizzle_serial, vs.swizzle_data.data(), config.swizzle_words);
-    config.main_offset = pica::BitsOf(state.regs[pica::reg::kVs + pica::reg::kShaderMainOffset], 0, 16);
     config.output_mask = pica::BitsOf(state.regs[pica::reg::kVs + pica::reg::kShaderOutputMask], 0, 16);
     config.outmap_total = pica::BitsOf(state.regs[reg::kVsOutputTotal], 0, 3);
     for (u32 i = 0; i < config.outmap_total; ++i) {

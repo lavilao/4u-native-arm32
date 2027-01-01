@@ -44,6 +44,8 @@ public class BuilderActivity extends Activity {
 
     private boolean es, fromGame, fromError;
     private File folder, game, update;
+    /** Why the game or its update can't be built from (Dump.unusable: encrypted or cut short), null when they can. */
+    private String unusable;
     /** Which code mods go in: phone_build.py's option (--game-mods, --user-mods) and its folder, or none. */
     private static final class ModChoice {
         final String label, flag, path;
@@ -54,7 +56,7 @@ public class BuilderActivity extends Activity {
     private LinearLayout stagesBox;
     private TextView summary, status, detail, modRow, rightTitle;
     private ProgressBar bar;
-    private Button go, close, free, again;
+    private Button go, close, free, again, anyway, heat, visible;
     private final Runnable refresh = this::show;
     /** While a build runs, the screen is shown again every second: its time goes on even when the build says nothing
      *  for a while (before, the whole screen stood still until the next line, which looked like a build stuck at 10 %). */
@@ -90,6 +92,28 @@ public class BuilderActivity extends Activity {
         BuilderService.listen(refresh);
         show();
         ticker.postDelayed(tick, 1000);
+        resumeCut();
+    }
+
+    /** A build is going on by itself once per process (resumeCut), not again if it stops. */
+    private static boolean resumedOnce;
+
+    /**
+     * A build the app was closed in (state.txt still says running: Android ended the app, or the phone turned off) goes
+     * on by itself when this screen opens again for the same folder and code mods, from what it had done
+     * (BuilderService); once per process, so a run that stops again waits for Go on.
+     */
+    private void resumeCut() {
+        if (resumedOnce || BuilderService.busy() || folder == null || game == null || update == null) return;
+        String state = BuilderService.interrupted(this);
+        if (state == null) return;
+        String[] w = state.split(String.valueOf((char) 10));
+        ModChoice m = mods.get(mod);
+        if (w.length < 5 || !w[4].trim().equals(folder.getAbsolutePath()) || !w[3].trim().equals(m.path == null ? "" : m.path))
+            return;
+        resumedOnce = true;
+        android.util.Log.i(BuilderService.TAG, "builder: the last run was cut with the app closed: it goes on by itself");
+        press();
     }
 
     @Override
@@ -102,6 +126,7 @@ public class BuilderActivity extends Activity {
     /** The folder's game, update and code mods. */
     private void look() {
         game = update = null;
+        unusable = null;
         mods.clear();
         if (folder == null) return;
         Dump dump = new Dump(es);
@@ -115,6 +140,9 @@ public class BuilderActivity extends Activity {
                 if ("game".equals(kind) && game == null) game = f;
                 else if ("update".equals(kind) && update == null) update = f;
             }
+        // (an encrypted or cut-short game or update: said at once, not after a build of hours, fix1208)
+        if (game != null) unusable = dump.unusable(game);
+        if (unusable == null && update != null && update != game) unusable = dump.unusable(update);
         }
         // the code mods the game will run with: the game folder's mods/ (what the app copies to its user folder at the
         // next start; a first build, before anything is copied), or the mods on in the app's user folder (load/mods:
@@ -168,7 +196,7 @@ public class BuilderActivity extends Activity {
         page.addView(title);
         TextView intro = Look.text(this, es
                 ? "El código del juego se crea una vez, en este teléfono, desde tu propia copia. No se envía nada a ningún lado."
-                : "The game's code is made once, on this phone, from your own copy. Nothing is sent anywhere.", 14, Look.CREAM, false);
+                : "The game's code is made once, on this phone, from your own copy. Nothing is sent anywhere.", 14, Look.TEXT, false);
         intro.setGravity(Gravity.CENTER);
         intro.setPadding(0, Look.dp(this, 2), 0, Look.dp(this, 8));
         page.addView(intro);
@@ -176,10 +204,10 @@ public class BuilderActivity extends Activity {
         LinearLayout columns = new LinearLayout(this);
         columns.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout left = panel(es ? "QUÉ USA" : "WHAT IT USES");
-        summary = Look.text(this, "", 13, Look.CREAM, false);
+        summary = Look.text(this, "", 13, Look.TEXT, false);
         summary.setLineSpacing(Look.dp(this, 2), 1);
         left.addView(summary);
-        modRow = Look.text(this, "", 13, Look.CREAM, false);
+        modRow = Look.text(this, "", 13, Look.TEXT, false);
         modRow.setPadding(0, Look.dp(this, 6), 0, 0);
         left.addView(modRow);
         Button modButton = Look.button(this, es ? "Cambiar los mods de código" : "Change the code mods", false);
@@ -188,7 +216,7 @@ public class BuilderActivity extends Activity {
             mod = (mod + 1) % mods.size();
             show();
         });
-        LinearLayout.LayoutParams mb = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Look.dp(this, 38));
+        LinearLayout.LayoutParams mb = Look.fit(this, modButton, LinearLayout.LayoutParams.WRAP_CONTENT, 0, 38);
         mb.setMargins(0, Look.dp(this, 6), 0, 0);
         left.addView(modButton, mb);
         modButton.setVisibility(mods.size() < 2 ? View.GONE : View.VISIBLE);
@@ -211,7 +239,7 @@ public class BuilderActivity extends Activity {
                             () -> clear(true)),
                     new Look.Choice(es ? "Cancelar" : "Cancel", false, null));
         });
-        LinearLayout.LayoutParams ab = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Look.dp(this, 38));
+        LinearLayout.LayoutParams ab = Look.fit(this, again, LinearLayout.LayoutParams.WRAP_CONTENT, 0, 38);
         ab.setMargins(0, Look.dp(this, 6), 0, 0);
         left.addView(again, ab);
         // (the tools stay for the next build: this gives their space back; a later build downloads them again)
@@ -227,9 +255,23 @@ public class BuilderActivity extends Activity {
                     new Look.Choice(es ? "Borrar" : "Delete", true, () -> clear(true)),
                     new Look.Choice(es ? "Cancelar" : "Cancel", false, null));
         });
-        LinearLayout.LayoutParams fb = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Look.dp(this, 38));
+        LinearLayout.LayoutParams fb = Look.fit(this, free, LinearLayout.LayoutParams.WRAP_CONTENT, 0, 38);
         fb.setMargins(0, Look.dp(this, 6), 0, 0);
         left.addView(free, fb);
+        // (v11: the suggestion "Extended heat limits"; 1.2: No limit) the heat limit, as the game's settings have it
+        // (HeatLimit): chooseHeatLimit
+        heat = Look.button(this, "", false);
+        heat.setOnClickListener(v -> chooseHeatLimit());
+        LinearLayout.LayoutParams hb = Look.fit(this, heat, LinearLayout.LayoutParams.WRAP_CONTENT, 0, 38);
+        hb.setMargins(0, Look.dp(this, 6), 0, 0);
+        left.addView(heat, hb);
+        // (v11, E8: "where are the builder's tools?") the visible folder (PublicFolder): the tools' archives, the logs and
+        // the save's backups where any file manager opens them; another folder can be chosen
+        visible = Look.button(this, "", false);
+        visible.setOnClickListener(v -> visibleFolder());
+        LinearLayout.LayoutParams vb = Look.fit(this, visible, LinearLayout.LayoutParams.WRAP_CONTENT, 0, 38);
+        vb.setMargins(0, Look.dp(this, 6), 0, 0);
+        left.addView(visible, vb);
         columns.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         // (the right panel: what a build needs, before the first one; then its stages and how it goes, or why it stopped)
@@ -238,7 +280,7 @@ public class BuilderActivity extends Activity {
         stagesBox = new LinearLayout(this);
         stagesBox.setOrientation(LinearLayout.VERTICAL);
         right.addView(stagesBox);
-        detail = Look.text(this, "", 13, Look.CREAM, false);
+        detail = Look.text(this, "", 13, Look.TEXT, false);
         detail.setPadding(0, Look.dp(this, 6), 0, 0);
         detail.setLineSpacing(Look.dp(this, 2), 1);
         right.addView(detail);
@@ -251,13 +293,13 @@ public class BuilderActivity extends Activity {
         scroll.addView(page);
         LinearLayout whole = new LinearLayout(this);
         whole.setOrientation(LinearLayout.VERTICAL);
-        whole.setBackgroundColor(Look.WINE);
+        whole.setBackgroundColor(Look.PAGE);
         whole.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Look.GOLD));
-        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Look.BRONZE));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Look.BUTTON));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Look.dp(this, 10));
         bp.setMargins(pad * 2, Look.dp(this, 4), pad * 2, 0);
         whole.addView(bar, bp);
@@ -276,6 +318,11 @@ public class BuilderActivity extends Activity {
         close = Look.button(this, "", false);
         close.setOnClickListener(v -> leave());
         row.addView(close, new LinearLayout.LayoutParams(size));
+        // (paused for the battery's heat or charge: the player may go on, one compiler, BuilderService.ACTION_ANYWAY)
+        anyway = Look.button(this, es ? "Seguir igual" : "Go on anyway", false);
+        anyway.setOnClickListener(v -> startService(new Intent(this, BuilderService.class).setAction(BuilderService.ACTION_ANYWAY)));
+        row.addView(anyway, new LinearLayout.LayoutParams(size));
+        anyway.setVisibility(View.GONE);
         row.setPadding(0, 0, 0, Look.dp(this, 10));
         whole.addView(row);
         whole.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -343,6 +390,7 @@ public class BuilderActivity extends Activity {
         line(s, es ? "Juego: " : "Game: ", game == null ? (es ? "no está (.3ds o .cci)" : "missing (.3ds or .cci)") : game.getName(), game != null);
         line(s, es ? "Actualización: " : "Update: ", update == null ? (es ? "no está (.cia 1.3.0)" : "missing (1.3.0 .cia)") : update.getName(), update != null);
         line(s, es ? "Crea: " : "Makes: ", GameFolderActivity.LIBRARY + es(" (+ .id), en la carpeta", " (+ .id), in the folder"), true);
+        if (unusable != null) line(s, es ? "No sirve: " : "Can't be used: ", unusable, false);
         summary.setText(s);
         modRow.setText(mods.size() < 2 ? (es ? "Mods de código: ninguno en la carpeta (el de una sola pantalla va en mods/)"
                                              : "Code mods: none in the folder (the single-screen mod goes in mods/)")
@@ -360,11 +408,11 @@ public class BuilderActivity extends Activity {
             String name = BuilderService.STAGES[i];
             String mark;
             int color;
-            if (!ran) { mark = "·"; color = Look.CREAM; }
+            if (!ran) { mark = "·"; color = Look.TEXT; }
             else if (j.status.equals("done") || i < at) { mark = "✓"; color = Look.GOLD; }
             else if (i == at && active) { mark = "▶"; color = Look.GOLD; }
             else if (i == at && j.status.equals("failed")) { mark = "✗"; color = Look.ALERT; }
-            else { mark = "·"; color = Look.CREAM; }
+            else { mark = "·"; color = Look.TEXT; }
             TextView t = Look.text(this, mark + "  " + BuilderText.stage(name, es)
                     + (name.equals("tools") && BuilderTools.toDownload(this) == 0 && (!ran || i < at) ? (es ? " (ya están)" : " (already here)") : ""),
                     13, color, i == at && active);
@@ -376,7 +424,7 @@ public class BuilderActivity extends Activity {
         long elapsed = System.currentTimeMillis() - j.started;
         String interrupted = BuilderService.interrupted(this);
         if (active) {
-            detail.setTextColor(Look.CREAM);
+            detail.setTextColor(Look.TEXT);
             detail.setText((es ? "Tiempo: " : "Time: ") + BuilderText.minutes(elapsed, es) + eta(j)
                     + (es ? "\nSigue aunque apagues la pantalla o uses otra app. Deja el teléfono cargando."
                           : "\nIt goes on with the screen off or in another app. Keep the phone charging."));
@@ -384,7 +432,7 @@ public class BuilderActivity extends Activity {
             detail.setTextColor(Look.ALERT);
             detail.setText(BuilderText.failure(j.errorStage, j.errorText, es) + "\n\n" + (es ? "Detalle: " : "Details: ") + j.errorText);
         } else if (j.status.equals("done")) {
-            detail.setTextColor(Look.CREAM);
+            detail.setTextColor(Look.TEXT);
             detail.setText((es ? "Listo en " : "Done in ") + BuilderText.minutes(elapsed, es) + ". " + (es
                     ? "La librería quedó en tu carpeta, junto al juego. Si cambias el mod de código, créala de nuevo."
                     : "The library is in your folder, beside the game. If you change the code mod, build it again."));
@@ -406,11 +454,11 @@ public class BuilderActivity extends Activity {
                           + "desde donde quedó.\n"
                         : "• Time: 15 minutes to 2 hours depending on the phone. It goes on with the screen off and, if it is cut, it "
                           + "goes on from where it stopped.\n");
-            t.append(es ? "• El teléfono se calienta: déjalo cargando, sin funda si puedes. Caliente, va más despacio; muy caliente, "
-                          + "se pausa solo hasta que se enfría."
-                        : "• The phone gets warm: keep it charging, out of its case if you can. Warm, it goes slower; too hot, it "
-                          + "pauses by itself until it cools down.");
-            detail.setTextColor(Look.CREAM);
+            t.append(es ? "• El teléfono se calienta: déjalo cargando, sin funda si puedes. Caliente, va más despacio; con la "
+                          + "batería muy caliente se pausa unos minutos y sigue sola."
+                        : "• The phone gets warm: keep it charging, out of its case if you can. Warm, it goes slower; with the "
+                          + "battery too hot it pauses for a few minutes and goes on by itself.");
+            detail.setTextColor(Look.TEXT);
             detail.setText(t);
         }
 
@@ -441,11 +489,104 @@ public class BuilderActivity extends Activity {
         }
         if (clearing) go.setEnabled(false);
         close.setText(active ? (es ? "Ocultar" : "Hide") : (es ? "Volver" : "Back"));
+        anyway.setVisibility(active && j.status.startsWith("paused") && !j.anyway ? View.VISIBLE : View.GONE);
         boolean busy = BuilderService.busy();
         long used = busy ? 0 : BuilderTools.used(this);
         free.setText((es ? "Borrar las herramientas (" : "Delete the tools (") + mb(used) + ")");
+        final int limit = HeatLimit.level(this);  // (v11; 1.2: No limit, its label red)
+        heat.setText((es ? "Límite de calor: " : "Heat limit: ") + heatName(limit, es));
+        if (heatInk == null) heatInk = heat.getTextColors();
+        heat.setTextColor(limit != HeatLimit.NONE ? heatInk : new android.content.res.ColorStateList(
+                new int[][] {{-android.R.attr.state_enabled}, {}},
+                new int[] {heatInk.getColorForState(new int[] {-android.R.attr.state_enabled}, RISK), RISK}));
+        heat.setEnabled(!busy);
+        visible.setText((es ? "Carpeta visible: " : "Visible folder: ")
+                        + (SaveFolder.hasAccess(this) ? PublicFolder.shown(this) : (es ? "falta el acceso" : "no access yet")));
+        visible.setEnabled(!busy);
         free.setVisibility(used > (1 << 20) ? View.VISIBLE : View.GONE);
         again.setVisibility(!busy && BuilderService.halfDone(this) ? View.VISIBLE : View.GONE);
+    }
+
+    /** (1.2) No limit's warning, in red */
+    private static final int RISK = android.graphics.Color.rgb(255, 84, 72);
+    /** (1.2) The heat button's own colours (Look's: greyed while off), its label red with No limit */
+    private android.content.res.ColorStateList heatInk;
+
+    /** (1.2) A heat limit's name, on its button and in its notices */
+    private static String heatName(int limit, boolean es) {
+        return limit == HeatLimit.HIGH ? (es ? "Alto (ventilador)" : "High (fan)")
+                : limit == HeatLimit.NONE ? (es ? "Sin límite" : "No limit") : "Normal";
+    }
+
+    /**
+     * (v11, 1.2) The heat limit, as the game's settings have it (HeatLimit): Normal at once; High after its notice, for a
+     * device with a fan (askHigh); No limit after its warning in red, at the player's own risk (askNone).
+     */
+    private void chooseHeatLimit() {
+        final int now = HeatLimit.level(this);
+        Look.notice(this, es ? "LÍMITE DE CALOR" : "HEAT LIMIT", es
+                        ? "Cuánto calor aceptan la creación y el juego antes de aflojar. Ahora: " + heatName(now, true) + ".\n\n"
+                          + "Normal, como viene: para teléfonos.\nAlto: para equipos con ventilador, como las consolas "
+                          + "portátiles.\nSin límite: la app no afloja nada por el calor; bajo tu riesgo.\n\nAndroid y el "
+                          + "fabricante frenan por su cuenta un equipo que se calienta demasiado, elijas lo que elijas: eso no "
+                          + "se puede quitar desde la app."
+                        : "How much heat the build and the game allow before they ease off. Now: " + heatName(now, false)
+                          + ".\n\nNormal, as it comes: for phones.\nHigh: for devices with a fan, such as gaming "
+                          + "handhelds.\nNo limit: the app eases off for no heat at all; at your own risk.\n\nAndroid and "
+                          + "the device's maker slow a device that gets too hot down on their own, whatever you choose: that "
+                          + "can't be turned off from the app.",
+                new Look.Choice("Normal", now == HeatLimit.NORMAL, () -> {
+                    HeatLimit.set(this, HeatLimit.NORMAL);
+                    show();
+                }),
+                new Look.Choice(heatName(HeatLimit.HIGH, es), now == HeatLimit.HIGH, this::askHigh),
+                new Look.Choice(heatName(HeatLimit.NONE, es), now == HeatLimit.NONE, this::askNone),
+                new Look.Choice(es ? "Cancelar" : "Cancel", false, null));
+    }
+
+    /** (v11) High only after its notice, for a device with a fan */
+    private void askHigh() {
+        Look.notice(this, es ? "LÍMITE DE CALOR ALTO" : "HIGH HEAT LIMIT", es
+                        ? "Solo para equipos con ventilador, como las consolas portátiles. La creación sigue con todos sus "
+                          + "compiladores mientras el equipo solo está tibio, y se pausa con la batería a "
+                          + (int) BuilderService.BATTERY_HOT_HIGH + " °C en vez de " + (int) BuilderService.BATTERY_HOT
+                          + " °C. El juego también pone los cuadros antes que el calor.\n\nEn un teléfono sin ventilador "
+                          + "puede calentarse demasiado y gastar la batería más rápido: bajo tu responsabilidad. Se "
+                          + "cambia también en los ajustes del juego (Gráficos y audio, Límite de calor)."
+                        : "Only for devices with a fan, such as gaming handhelds. The build keeps all its compilers while "
+                          + "the device is only warm, and pauses with the battery at " + (int) BuilderService.BATTERY_HOT_HIGH
+                          + " °C instead of " + (int) BuilderService.BATTERY_HOT + " °C. The game also keeps the frames "
+                          + "before the heat.\n\nOn a phone without a fan it can get too hot and drain the battery "
+                          + "faster: at your own risk. It is also in the game's settings (Graphics & Audio, Heat limit).",
+                new Look.Choice(es ? "Usar Alto (tengo ventilador)" : "Use High (I have a fan)", true, () -> {
+                    HeatLimit.set(this, HeatLimit.HIGH);
+                    show();
+                }),
+                new Look.Choice(es ? "Cancelar" : "Cancel", false, null));
+    }
+
+    /** (1.2) No limit only after its warning, in red, and the player's yes */
+    private void askNone() {
+        String risk = es
+                ? "Bajo tu riesgo. Ni la creación ni el juego aflojan por el calor: la creación usa todos sus compiladores "
+                  + "y nunca se pausa por la temperatura de la batería, y el juego no usa los núcleos de ahorro y pide más "
+                  + "velocidad antes.\n\nEl equipo puede calentarse mucho y gastar mucha más batería. Android y el "
+                  + "fabricante lo siguen frenando por su cuenta si se calienta demasiado: eso no se puede quitar desde la app."
+                : "At your own risk. Neither the build nor the game eases off for the heat: the build uses all its "
+                  + "compilers and never pauses for the battery's temperature, and the game keeps off the power-saving cores "
+                  + "and asks for more speed sooner.\n\nThe device can get very hot and use much more battery. Android and "
+                  + "the device's maker still slow it down on their own when it gets too hot: that can't be turned off from "
+                  + "the app.";
+        SpannableStringBuilder s = new SpannableStringBuilder(risk);
+        s.setSpan(new ForegroundColorSpan(RISK), 0, risk.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.append(es ? "\n\nSe cambia también en los ajustes del juego (Gráficos y audio, Límite de calor)."
+                    : "\n\nIt is also in the game's settings (Graphics & Audio, Heat limit).");
+        Look.notice(this, es ? "SIN LÍMITE DE CALOR" : "NO HEAT LIMIT", s,
+                new Look.Choice(es ? "Usar Sin límite (bajo mi riesgo)" : "Use No limit (at my own risk)", true, () -> {
+                    HeatLimit.set(this, HeatLimit.NONE);
+                    show();
+                }),
+                new Look.Choice(es ? "Cancelar" : "Cancel", false, null));
     }
 
     private String es(String spanish, String english) { return es ? spanish : english; }
@@ -470,7 +611,7 @@ public class BuilderActivity extends Activity {
         s.setSpan(new ForegroundColorSpan(Look.GOLD), at, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         at = s.length();
         s.append(value).append("\n");
-        s.setSpan(new ForegroundColorSpan(ok ? Look.CREAM : Look.ALERT), at, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(ok ? Look.TEXT : Look.ALERT), at, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private void press() {
@@ -503,6 +644,10 @@ public class BuilderActivity extends Activity {
             finish();
             return;
         }
+        if (unusable != null) {
+            Look.notice(this, new Dump(es).unusableTitle(unusable), unusable, new Look.Choice(es ? "Entendido" : "OK", true, null));
+            return;
+        }
         long need = needed(), free = free();
         if (free < need) {
             Look.notice(this, es ? "FALTA ESPACIO" : "NOT ENOUGH SPACE", es
@@ -528,4 +673,58 @@ public class BuilderActivity extends Activity {
 
     @Override
     public void onBackPressed() { leave(); }
+
+    /** (v11, E8) The visible folder's screen: where it is and what it keeps; another folder, or the default again. */
+    private void visibleFolder() {
+        if (!SaveFolder.hasAccess(this)) {
+            Look.notice(this, es ? "CARPETA VISIBLE" : "VISIBLE FOLDER", es
+                            ? "Para guardar las herramientas, los registros y las copias de tu partida en una carpeta que puedas "
+                              + "abrir con cualquier administrador de archivos, el juego necesita el acceso a todos los archivos. "
+                              + "Sin él quedan en la carpeta del juego, como antes."
+                            : "To keep the tools, the logs and your save's backups in a folder any file manager opens, the game "
+                              + "needs access to all files. Without it they stay in the game's own folder, as before.",
+                    new Look.Choice(es ? "Dar acceso" : "Give access", true, () -> {
+                        try {
+                            if (android.os.Build.VERSION.SDK_INT >= 30)
+                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                         android.net.Uri.parse("package:" + getPackageName())));
+                            else
+                                requestPermissions(new String[] {android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                                                                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 7);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }),
+                    new Look.Choice(es ? "Cerrar" : "Close", false, null));
+            return;
+        }
+        Look.notice(this, es ? "CARPETA VISIBLE" : "VISIBLE FOLDER", (es
+                        ? "Las herramientas descargadas (tools), los registros (logs) y las copias de tu partida (backups) se "
+                          + "guardan en " + PublicFolder.shown(this) + ", una carpeta que puedes abrir con cualquier "
+                          + "administrador de archivos. Si borras las herramientas o reinstalas el juego, se toman de ahí y no "
+                          + "se descargan de nuevo. La partida se copia al actualizar el juego, y cada día mientras esté dentro "
+                          + "de la carpeta del juego (Android/data), que se borra al desinstalarlo."
+                        : "The downloaded tools (tools), the logs (logs) and your save's backups (backups) are kept in "
+                          + PublicFolder.shown(this) + ", a folder any file manager opens. If you delete the tools or reinstall "
+                          + "the game, they are taken from there and not downloaded again. The save is copied when the game "
+                          + "updates, and each day while it is inside the game's folder (Android/data), which uninstalling deletes."),
+                new Look.Choice(es ? "Elegir otra carpeta" : "Choose another folder", true, () -> {
+                    File at = PublicFolder.dir(this);
+                    FolderBrowser.open(this, at != null ? at.getParentFile() : null, es ? "ELIGE LA CARPETA VISIBLE" : "CHOOSE THE VISIBLE FOLDER",
+                            dir -> new File(dir, "tools").isDirectory() || new File(dir, "backups").isDirectory(),
+                            (dir, holds) -> holds ? (es ? "✓ Aquí ya hay herramientas o copias." : "✓ There are tools or backups here.")
+                                                  : (es ? "Se crean aquí las carpetas tools, logs y backups." : "The folders tools, logs and backups are made here."),
+                            dir -> {
+                                if (!PublicFolder.choose(this, dir))
+                                    Look.notice(this, es ? "NO SE PUEDE USAR" : "IT CAN'T BE USED", es ? "No se puede escribir en esa carpeta." : "That folder can't be written.",
+                                            new Look.Choice(es ? "Cerrar" : "Close", true, null));
+                                show();
+                            }, null, true);
+                }),
+                new Look.Choice(es ? "Usar " + android.os.Environment.DIRECTORY_DOCUMENTS + "/" + PublicFolder.NAME
+                                   : "Use " + android.os.Environment.DIRECTORY_DOCUMENTS + "/" + PublicFolder.NAME, false, () -> {
+                    PublicFolder.choose(this, null);
+                    show();
+                }),
+                new Look.Choice(es ? "Cerrar" : "Close", false, null));
+    }
 }

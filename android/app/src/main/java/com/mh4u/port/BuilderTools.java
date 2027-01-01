@@ -148,10 +148,18 @@ final class BuilderTools {
         for (Tool t : downloads(c)) {
             if (installed(c, t)) continue;
             long t0 = System.currentTimeMillis(), had = part(c, t).length();
-            File archive = download(c, t, p);
-            long t1 = System.currentTimeMillis();
-            p.log(t.name + " " + t.version + ": " + ((t.size - had) >> 20) + " MB downloaded in " + (t1 - t0) / 1000 + " s"
-                    + (had > 0 ? " (" + (had >> 20) + " MB were already here)" : "") + ", SHA-256 checked");
+            File archive = fromKept(c, t);  // (v11: the visible folder's copy of it, PublicFolder, when it has one)
+            long t1;
+            if (archive != null) {
+                t1 = System.currentTimeMillis();
+                p.log(t.name + " " + t.version + ": taken from the visible folder (" + kept(c, t) + "), SHA-256 checked");
+            } else {
+                archive = download(c, t, p);
+                t1 = System.currentTimeMillis();
+                p.log(t.name + " " + t.version + ": " + ((t.size - had) >> 20) + " MB downloaded in " + (t1 - t0) / 1000 + " s"
+                        + (had > 0 ? " (" + (had >> 20) + " MB were already here)" : "") + ", SHA-256 checked");
+                keep(c, t, archive, p);
+            }
             File dest = dir(c, t), tmp = new File(root(c), t.name + ".new");
             deleteTree(tmp);
             tmp.mkdirs();
@@ -196,6 +204,41 @@ final class BuilderTools {
         writeText(mark(tmp), stamp);
         deleteTree(dest);
         if (!tmp.renameTo(dest)) throw new IOException("can't move " + tmp + " to " + dest);
+    }
+
+    // ---- (v11, E8) the archives kept in the visible folder's tools/ (PublicFolder): not downloaded again
+    /** Where the visible folder keeps a tool's archive (the download's own name); null without that folder. */
+    static File kept(Context c, Tool t) {
+        File d = PublicFolder.tools(c);
+        return d == null ? null : new File(d, t.url.substring(t.url.lastIndexOf('/') + 1));
+    }
+
+    /** The kept archive, whole and checked, copied to where the download goes (unpacking deletes that one); else null. */
+    private static File fromKept(Context c, Tool t) {
+        File k = kept(c, t);
+        if (k == null || k.length() != t.size) return null;
+        try {
+            if (!t.sha256.equals(sha256(k))) return null;
+            File part = part(c, t);
+            part.getParentFile().mkdirs();
+            PublicFolder.copy(k, part);
+            return part.length() == t.size ? part : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** A downloaded archive kept in the visible folder (a failure only logged: the build goes on). */
+    private static void keep(Context c, Tool t, File archive, Progress p) {
+        File k = kept(c, t);
+        if (k == null) return;
+        try {
+            if (k.length() == t.size && t.sha256.equals(sha256(k))) return;
+            PublicFolder.copy(archive, k);
+            p.log(t.name + ": its archive kept in the visible folder (" + k + ")");
+        } catch (IOException e) {
+            p.log(t.name + ": its archive could not be kept in the visible folder: " + e.getMessage());
+        }
     }
 
     /** The tool's file, whole and checked: from where an earlier try stopped (an HTTP range). */

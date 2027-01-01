@@ -111,6 +111,21 @@ T* FindGpu(Gpu* gpu) {
     return nullptr;
 }
 
+// (render2) A GPU that starts on commands before they are run: the renderer thread's queue (gpu/queue) tells it each
+// command list submission and register write it queues, in that order, on the caller's thread and as it queues them,
+// then calls Execute and WriteReg with them in the same order as always. What it does ahead must leave every result the
+// same (native_gpu.cpp decodes the PICA's command lists ahead on a thread of its own).
+class AheadGpu {
+public:
+    virtual ~AheadGpu() = default;
+    // A command as it is queued (the queue's caller's thread). What it returns, when not 0, is handed to AheadDone on the
+    // renderer thread once the command has run there (a command that writes guest memory: what was decoded ahead waits
+    // for it where it reads what it writes).
+    virtual u64 Ahead(const GxCommand& command) = 0;
+    virtual void AheadDone(u64 token) = 0;
+    virtual void AheadReg(u32 addr, u32 value) = 0;
+};
+
 // Registered by name: MH4N_REGISTER(gpu::GpuFactory, "null", ...).
 using GpuFactory = std::function<std::unique_ptr<Gpu>(Host&, const Options&)>;
 

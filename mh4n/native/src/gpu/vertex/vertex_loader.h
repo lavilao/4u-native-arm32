@@ -164,6 +164,7 @@ struct VertexBuffer {
     // memory (`source_stride` bytes each, packed); CopyTo writes what `data` would hold (Bytes() bytes).
     const u8* source = nullptr;
     u32 source_stride = 0;
+    u32 source_paddr = 0;  // (with `source`) its physical address: native_gpu.cpp's vertex cache, told of writes by range
 
     size_t Bytes() const {
         return source != nullptr ? static_cast<size_t>(stride) * vertex_count + kVertexTailPadding : data.size();
@@ -205,6 +206,7 @@ struct LoadedDraw {
     u32 list_low = 0, list_high = 0;
     // ... and the list in guest memory, as the PICA reads it (8 or 16-bit), valid while the guest memory is
     const u8* index_source = nullptr;
+    u32 index_source_paddr = 0;  // (with index_source) its physical address: native_gpu.cpp's pull list cache
     bool index_source_u16 = false;
 };
 

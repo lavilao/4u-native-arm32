@@ -110,6 +110,14 @@ constexpr u32 LOBBY_FACILITY = 0x9788;  // u8: the facility the town runs (4 the
 constexpr u8 FACILITY_SMITHY = 4;
 constexpr u32 SMITHY = 0xb708;          // the Smithy's state block
 constexpr u32 SMITHY_STATE = 0x00, SMITHY_ROW = 0x10, SMITHY_ROWS = 0x1c, SMITHY_LIST = 0x434, SMITHY_ROW_SIZE = 20;
+// (fix1208) Upgrade (state 8, its update 0x009bdb20) picks a weapon of the box, a grid of its own (cLbMain+0xbc5c: the
+// page +0x02, the column +0x10, the row +0x12; the box's index at +0x1c), and copies the box's record of it (28 bytes:
+// the equipment type +0, the id u16 +2) to the Smithy's +0x234, the record its stats view shows (Forge's list row is
+// copied there too, by 0x00a38450). Forge's list stays as Forge left it: up to 1.0.2.6 the tree read that list in
+// Upgrade too and opened the first weapon Forge had shown (a player's report: an Iron Sword seen in Forge, then any
+// weapon in Upgrade opened the Iron Sword's tree; none if Forge wasn't opened first)
+constexpr int STATE_UPGRADE = 8;
+constexpr u32 SMITHY_SHOWN = 0x234;
 constexpr int kMaxRows = 400;
 constexpr u32 SAVE_DATA = 0x5c, SAVE_WORN = 0x9c;
 constexpr u32 BOX_AT = 0x173e, BOX_SLOT = 0x1c, BOX_FLAGS = 0xf220;
@@ -122,6 +130,7 @@ struct Options {
     std::uint32_t states = ~0u;  // weapon_tree_states: the Smithy's states (bits 0-31) whose list's weapon shows
 };
 Options options;
+std::atomic<bool> reveal{false};  // (v11, D4) weapon_tree_reveal: the whole line named, no "?" (weapon_tree_view.h Build)
 void (*log_line)(const std::string&) = nullptr;
 std::atomic<std::string (*)(int, int, int)> name_of{nullptr};  // SetNames
 std::atomic<void (*)(int)> prepare_names{nullptr};
@@ -352,7 +361,7 @@ bool Tree(weapon_tree::Class* cls, weapon_tree::View* view, int* type) {
             for (weapon_tree::Material& m : r->items)
                 if (item != nullptr) m.name = item(now.language, m.item);
     }
-    *view = weapon_tree::Build(*cls, now.id, had, worn);
+    *view = weapon_tree::Build(*cls, now.id, had, worn, reveal.load(std::memory_order_relaxed));
     *type = now.type;
     return !view->nodes.empty();
 }
@@ -375,6 +384,8 @@ bool SetOption(const std::string& key, const std::string& value) {
         }
     } else if (key == "weapon_tree_trace") {
         options.trace = IsOn(value);
+    } else if (key == "weapon_tree_reveal") {  // (v11, D4: off unless on)
+        reveal.store(IsOn(value), std::memory_order_relaxed);
     } else {
         return false;
     }
@@ -387,6 +398,7 @@ bool On() {
 
 void Reset() {
     options = Options{};
+    reveal.store(false, std::memory_order_relaxed);
     tables_read = false;
     frames = box_at = 0;
     last_type = last_id = last_state = -1;
@@ -440,13 +452,15 @@ void Frame(RCtx* ctx) {
     const int rows = static_cast<int>(rd16(ctx, st + SMITHY_ROWS));
     const int row = static_cast<s16>(rd16(ctx, st + SMITHY_ROW));
     int type = -1, id = -1;
-    if (state < 32 && (options.states >> state & 1) && rows > 0 && rows <= kMaxRows && row >= 0 && row < rows) {
+    if (state == STATE_UPGRADE && (options.states >> state & 1)) {  // (Upgrade: the box's weapon it shows)
+        type = rd8(ctx, st + SMITHY_SHOWN);
+        id = static_cast<int>(rd16(ctx, st + SMITHY_SHOWN + 2));
+    } else if (state < 32 && (options.states >> state & 1) && rows > 0 && rows <= kMaxRows && row >= 0 && row < rows) {
         const u32 r = st + SMITHY_LIST + SMITHY_ROW_SIZE * row;
         type = rd8(ctx, r);
         id = static_cast<int>(rd16(ctx, r + 4));
-        const int c = type - kFirstType;
-        if (c < 0 || c >= kClasses || id <= 0 || id >= kTables[c].count) type = id = -1;
     }
+    if (const int c = type - kFirstType; c < 0 || c >= kClasses || id <= 0 || id >= kTables[c].count) type = id = -1;
     const u32 control = rd32(ctx, GAME_CONTROL);
     const int language = HeapPointer(control) ? rd8(ctx, control + GAME_CONTROL_LANGUAGE) : -1;
     if (const auto prepare = prepare_names.load(); prepare != nullptr && language >= 0) prepare(language);  // (once)

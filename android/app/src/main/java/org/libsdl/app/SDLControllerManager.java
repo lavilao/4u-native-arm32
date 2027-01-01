@@ -203,12 +203,50 @@ public class SDLControllerManager
     private static boolean sReportDirty = true;
     private static String sReportDevices = "";
 
+    // (fix1208) Controllers read as controllers that send a keyboard's keys: in their keyboard mode (a GM-8080 / "Gamepad
+    // Keyboard", 1949:0402: Escape and Enter for B and A, keys without a name for the rest; only A and B worked). The input
+    // report says so once a device ("[input] keyboard mode: ..."), and the game tells the player (app_native/controls.cpp,
+    // runtime/host_input.c in the MHGU port): switch its mode, or bind its keys
+    private static final java.util.HashMap<Integer, Integer> sKeyboardMode = new java.util.HashMap<>();
+    private static final java.util.HashSet<Integer> sKeyboardModeTold = new java.util.HashSet<>();
+
+    // The media keys (KeyEvent.isMediaSessionKey's list, which is API 31: on Android 10 and 11 calling it closed the app at the
+    // first key of the phone's keyboard, the hub's chat and a hub's name, gu-native #355 #356 #358, Discord 1580628610794917990)
+    private static boolean isMediaKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MUTE: case KeyEvent.KEYCODE_HEADSETHOOK: case KeyEvent.KEYCODE_MEDIA_STOP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT: case KeyEvent.KEYCODE_MEDIA_PREVIOUS: case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_RECORD: case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void keyboardModeSeen(int deviceId, int keyCode) {
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE || isMediaKey(keyCode) || keyCode == KeyEvent.KEYCODE_HOME
+                || keyCode == KeyEvent.KEYCODE_POWER || keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_MENU) return;
+        InputDevice device = InputDevice.getDevice(deviceId);
+        if (device == null || device.isVirtual() || (Build.VERSION.SDK_INT >= 29 && !device.isExternal())) return;
+        int s = device.getSources();
+        if ((s & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD && (s & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK)
+            return;  // (a keyboard: its keys are a keyboard's)
+        Integer n = sKeyboardMode.get(deviceId);
+        sKeyboardMode.put(deviceId, n == null ? 1 : n + 1);
+        if ((n == null ? 1 : n + 1) == 3) sReportDirty = true;  // (three keys: not a stray one; reported, inputReport)
+    }
+
     static synchronized void keySeen(int deviceId, int keyCode, int source) {
         // (a gamepad's buttons and the d-pad only: a keyboard's letters would put what was typed in a log shared openly)
         boolean dpad = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
                 keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
                 keyCode == KeyEvent.KEYCODE_DPAD_CENTER;
-        if (!dpad && !KeyEvent.isGamepadButton(keyCode)) return;
+        if (!dpad && !KeyEvent.isGamepadButton(keyCode)) {
+            keyboardModeSeen(deviceId, keyCode);
+            return;
+        }
         InputDevice device = InputDevice.getDevice(deviceId);
         if (device == null || device.isVirtual() || (Build.VERSION.SDK_INT >= 29 && !device.isExternal())) return;
         if (isDeviceSDLJoystick(deviceId)) return;
@@ -257,6 +295,14 @@ public class SDLControllerManager
         sReportDirty = false;
         sReportDevices = devices;
         StringBuilder r = new StringBuilder(devices);
+        for (java.util.Map.Entry<Integer, Integer> e : sKeyboardMode.entrySet()) {
+            if (e.getValue() < 3 || !sKeyboardModeTold.add(e.getKey())) continue;
+            InputDevice dev = InputDevice.getDevice(e.getKey());
+            // (the keys aren't named: a keyboard mode may send letters)
+            r.append(String.format(java.util.Locale.ROOT, "[input] keyboard mode: device %d \"%s\" %04x:%04x, a controller, sent %d keyboard keys\n",
+                    e.getKey(), dev != null ? dev.getName() : "(gone)", dev != null ? dev.getVendorId() : 0,
+                    dev != null ? dev.getProductId() : 0, e.getValue()));
+        }
         for (java.util.Map.Entry<Integer, java.util.LinkedHashMap<Integer, Integer>> e : sKeysSeen.entrySet()) {
             InputDevice dev = InputDevice.getDevice(e.getKey());
             StringBuilder k = new StringBuilder();

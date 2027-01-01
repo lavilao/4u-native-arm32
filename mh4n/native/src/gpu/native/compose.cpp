@@ -129,6 +129,7 @@ struct DrawComposer::Impl {
     u64 recording = 0, stamp = 0;
     PipelineKey last_key{};                     // the last draw's pipeline key and handle (Draw)
     std::optional<PipelineHandle> last_handle;
+    std::optional<PipelineHandle> looked;  // (render2) a fallback looked up again for the last key (Draw)
     size_t set1_next = 0;  // the entry a new set replaces once the list is full
 
     explicit Impl(std::shared_ptr<rhi::Backend> b) : backend(std::move(b)), arena(backend) {}
@@ -388,23 +389,36 @@ rhi::Result<DrawResult> DrawComposer::Draw(rhi::Recorder& rec, const DrawDesc& d
         ++counters_.stubbed_fixup;
         ++frame_.stubbed_fixup;
     }
-    const PipelineKey key = KeyOf(d);
-    // The draw before mostly had the same key: its handle again, without the provider's hash and table (not a fallback:
-    // that one is asked for again, so the key's own pipeline is taken as soon as it is built).
-    rhi::Result<PipelineHandle> handle = im.last_handle && !im.last_handle->fallback && im.last_key == key ? rhi::Result<PipelineHandle>(*im.last_handle)
-                                                                              : provider_.Lookup(key);
-    if (!handle.ok()) {
-        return Err(handle.error());
-    }
-    if (handle->pending || handle->pipeline == nullptr) {
-        // (neither its pipeline nor the fallback is built yet: left out this time, nothing recorded, the provider's
-        // workers build them; not kept as the last handle, so the next draw with this key asks again)
-        out.skipped = true;
-        return out;
-    }
-    if (!im.last_handle || !(im.last_key == key)) {
-        im.last_key = key;
-        im.last_handle = *handle;
+    // (render2) The caller's ready pipeline for this very key (DrawDesc::ready): no key made, no provider asked, no
+    // handle copied (its shared pointer's count is two atomic operations a draw).
+    const PipelineHandle* handle = d.ready;
+    if (handle == nullptr) {
+        const PipelineKey key = KeyOf(d);
+        // The draw before mostly had the same key: its handle again, without the provider's hash and table (not a
+        // fallback: that one is asked for again, so the key's own pipeline is taken as soon as it is built).
+        const bool same_key = im.last_handle && im.last_key == key;
+        if (!same_key || im.last_handle->fallback) {
+            rhi::Result<PipelineHandle> looked = provider_.Lookup(key);
+            if (!looked.ok()) {
+                return Err(looked.error());
+            }
+            if (looked->pending || looked->pipeline == nullptr) {
+                // (neither its pipeline nor the fallback is built yet: left out this time, nothing recorded, the
+                // provider's workers build them; not kept as the last handle, so the next draw with this key asks again)
+                out.skipped = true;
+                return out;
+            }
+            if (!same_key) {
+                im.last_key = key;
+                im.last_handle = *looked;
+            } else {
+                im.looked = *looked;  // (the same key's fallback again: kept for this draw only)
+                handle = &*im.looked;
+            }
+        }
+        if (handle == nullptr) {
+            handle = &*im.last_handle;
+        }
     }
     out.fallback = handle->fallback || d.fallback_only;
     if (out.fallback) {

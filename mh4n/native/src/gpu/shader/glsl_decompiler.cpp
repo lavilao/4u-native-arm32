@@ -137,6 +137,9 @@ public:
     explicit Program(const DecompileInput& input) : in_(input) {}
 
     Instruction Fetch(u32 offset) const {
+        if (read_ != nullptr && offset < read_->size()) {
+            (*read_)[offset] = 1;
+        }
         if (offset >= in_.program.size()) {
             throw DecompileFail(fmt::format(
                 "the code runs to word {} but only {} words are loaded (a jump, call or the end of the "
@@ -150,8 +153,14 @@ public:
         return Swizzle{id < in_.swizzle.size() ? in_.swizzle[id] : 0u};
     }
 
+    // (genperf, ReachOf) every word fetched is marked here while it is set
+    void RecordReads(std::vector<u8>* read) const {
+        read_ = read;
+    }
+
 private:
     const DecompileInput& in_;
+    mutable std::vector<u8>* read_ = nullptr;
 };
 
 // The addresses at which a scope of the program ends: for the shapes in which the interpreter and the
@@ -1455,6 +1464,49 @@ private:
 };
 
 } // namespace
+
+std::optional<ProgramReach> ReachOf(std::span<const u32> program, u32 main_offset) {
+    if (main_offset >= kMaxProgramWords || main_offset >= program.size()) {
+        return std::nullopt;
+    }
+    DecompileInput input;
+    input.program = program;
+    input.main_offset = main_offset;
+    std::vector<u8> read(program.size(), 0);
+    try {
+        const Program reader(input);
+        reader.RecordReads(&read);
+        ControlFlowAnalyzer analyzer(reader, main_offset);
+        // The analysis follows the paths; the generator also compiles each subroutine's range straight on up to an END
+        // (CompileRange), main's from its entry: those words are read too.
+        for (const Subroutine& subroutine : analyzer.MoveSubroutines()) {
+            for (u32 offset = subroutine.begin; offset < subroutine.end && offset < PROGRAM_END; ++offset) {
+                if (reader.Fetch(offset).opcode() == static_cast<u32>(Opcode::END)) {
+                    break;
+                }
+            }
+        }
+    } catch (const DecompileFail&) {
+        return std::nullopt;
+    }
+    ProgramReach reach;
+    for (u32 offset = 0; offset < read.size(); ++offset) {
+        if (read[offset] == 0) {
+            continue;
+        }
+        reach.words = offset + 1;
+        // the operand descriptor CompileInstr reads for an instruction whose format uses it (the arithmetic ones, the mad
+        // family and the opcodes no format names, whose low bits are read as one)
+        const Instruction instr{program[offset]};
+        const isa::Format format = instr.info().format;
+        if (format == isa::Format::MultiplyAdd) {
+            reach.swizzle = std::max(reach.swizzle, instr.mad_operand_desc_id() + 1);
+        } else if (format == isa::Format::Arithmetic || format == isa::Format::Unknown) {
+            reach.swizzle = std::max(reach.swizzle, instr.operand_desc_id() + 1);
+        }
+    }
+    return reach;
+}
 
 DecompileResult DecompileProgram(const DecompileInput& input, const RegGetter& input_reg,
                                  const RegGetter& output_reg) {

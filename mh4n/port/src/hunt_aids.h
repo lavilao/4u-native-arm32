@@ -1,7 +1,8 @@
 // Hunting aids of the port (1.0.1), all off unless the player turns them on: the large monsters always on the
 // game's maps (monsters_on_map), the damage of each hit as a number over the monster (damage_numbers) and each large
-// monster's health as a bar (monster_health_bar), both drawn by the app over the top screen. None changes the code
-// library: they read (and the first writes) the game's memory once a frame (hunt_aids.cpp).
+// monster's health as a bar (monster_health_bar), both drawn by the app over the top screen. They read (and the first
+// writes) the game's memory once a frame (hunt_aids.cpp); 1.2's "By hit" also reads each hit as the game's hit step
+// works it out, at a hook point of its own (uEnemy::addPartDamage, config/hooks.txt: that changed the library's id).
 #pragma once
 
 #include <cstdint>
@@ -28,10 +29,18 @@ struct Number {
     std::int8_t crit = 0;     // 1 a critical hit, -1 a negative one, 0 neither (or not known)
     std::int64_t last_ns = 0;
     int hits = 1;
+    // (1.2, "By hit": the hit step's hits, hunt_aids.cpp's PartDamage) the element's part of the damage (drawn as a
+    // second, smaller number; `value` is then the rest) and the element: 0 none, 1 fire, 2 water, 3 thunder, 4 ice,
+    // 5 dragon
+    int elem = 0;
+    std::uint8_t element = 0;
 };
 enum : std::uint8_t { kHitPlain, kHitNormal, kHitWeak, kHitHard, kHitFixed };
 constexpr double kBurstSeconds = 1.2;  // (Burst) a hit within this of the last one adds to its number
 constexpr double kNumberSeconds = 1.0;
+/// How long a number lasts: kNumberSeconds, or (tests) MH4N_TEST_NUMBER_SECONDS (1 to 30), so that a phone's screenshot,
+/// half a second in the taking, still finds the numbers of a hit
+double NumberSeconds();
 
 /// The damage numbers to draw now (those dealt in the last kNumberSeconds), as the last game frame placed them.
 /// Empty with damage_numbers off. Safe from any thread.
@@ -71,6 +80,15 @@ bool HealthBarOn();
 void Reset();
 /// Where the module's log lines go (hooks.cpp's log).
 void SetLog(void (*log)(const std::string& line));
+
+/// Whether the hits' own kinds are known: the library has the hook point on the hit step's part damage (hooks.cpp's
+/// Install says so with SetHitsHooked), so the app's "By hit" can colour them; else its numbers are all plain.
+bool HitKindsKnown();
+void SetHitsHooked(bool on);
+
+/// The hook of the monster's part damage (0x00921f3c, uEnemy::addPartDamage(monster, part, total, kind)), which the hit
+/// step 0x00be9c14 calls once per hit with the hit's total: what the hit was, read from the step's own state.
+void PartDamage(RCtx* ctx, void (*original)(RCtx*));
 
 /// hooks.cpp's sMhMain::frame, after the game's frame: both aids' step.
 void Frame(RCtx* ctx);

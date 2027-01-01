@@ -97,13 +97,16 @@ TextureConfig MakeTexture(const pica::PicaState& state) {
         tex.requested_wrap[i].t = static_cast<re::WrapMode>(Bits(params, 8, 3));
         tex.texture_border_color[i].set_enable_s(0);
         tex.texture_border_color[i].set_enable_t(0);
-        // the native renderer's textures have one level (level 0: rhi::ImageDesc::mip_levels is 1 for every image it
-        // makes; Azahar's lod.max_level + 1 levels are not uploaded), so whatever the sampler's [lod_min, lod_max] the
-        // lookup reads level 0, and the LOD only chooses the magnification or the minification filter: when the two
-        // are the same filter, it changes nothing (MakeKey keeps the bit only for a unit the stage reads). (gpu5: the
-        // levels were tested too, 0 and 0, which most of a field's lit draws are not.)
+        // with mipmaps off the native renderer's textures have one level (level 0: rhi::ImageDesc::mip_levels is 1 for
+        // every image it makes; Azahar's lod.max_level + 1 levels are not uploaded), so whatever the sampler's [lod_min,
+        // lod_max] the lookup reads level 0, and the LOD only chooses the magnification or the minification filter: when
+        // the two are the same filter, it changes nothing (MakeKey keeps the bit only for a unit the stage reads). (gpu5:
+        // the levels were tested too, 0 and 0, which most of a field's lit draws are not.) With mipmaps on
+        // (SetTextureLevels) an image has the levels its unit's max_level says: a unit with max_level above 0 must choose
+        // its level, and one with max_level 0 has level 0 alone, as before.
         const u32 lod = R(state, unit_base[i] + freg::kTextureLod);
-        const bool levels = !ShadersAsBefore() || (Bits(lod, 16, 4) == 0 && Bits(lod, 24, 4) == 0);
+        const bool levels = ShadersAsBefore() ? (Bits(lod, 16, 4) == 0 && Bits(lod, 24, 4) == 0)
+                                              : (!TextureLevels() || Bits(lod, 16, 4) == 0);
         tex.set_lod_free(i, levels && Bits(params, 1, 1) == Bits(params, 2, 1) ? 1 : 0);
     }
 
@@ -261,6 +264,16 @@ void SetShadersAsBefore(bool on) {
 }
 bool ShadersAsBefore() {
     return g_shaders_as_before.load(std::memory_order_relaxed);
+}
+
+namespace {
+std::atomic<bool> g_texture_levels{false};
+}
+void SetTextureLevels(bool on) {
+    g_texture_levels.store(on, std::memory_order_relaxed);
+}
+bool TextureLevels() {
+    return g_texture_levels.load(std::memory_order_relaxed);
 }
 
 void FramebufferConfig::ApplyProfile(const DeviceProfile& profile) {

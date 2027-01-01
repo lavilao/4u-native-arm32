@@ -87,6 +87,7 @@ struct CacheStats {
     u64 repixels = 0;   // pixels decoded again for an image made again (Pixels)
     u64 swept = 0;      // entries let go after a long time unused (Sweep)
     u64 spot_bytes = 0; // the bytes the spot and rolling checks hashed
+    u64 work_ns = 0;    // (render2) the time Get spent reading memory: the spot checks, hashes and decodes (a hit: none)
 };
 
 // The content hash of a texture's bytes: XXH3 of all of them, or for one bigger than the spot check hashes whole, XXH3 of
@@ -165,6 +166,7 @@ public:
 
     void Clear() {
         entries_.clear();
+        ++erase_gen_;
         pixel_bytes_ = 0;
     }
     size_t size() const {
@@ -191,6 +193,16 @@ private:
     gpu::Host& host_;
     Config config_;
     std::map<CacheKey, CachedTexture> entries_;  // (in address order: Notify looks only at the entries near its range)
+    // (render2) The last entries Get found, kept while no entry has been erased since (erase_gen_): every texture of
+    // every draw searched the map from its root.
+    struct Recent {
+        CacheKey key;
+        std::map<CacheKey, CachedTexture>::iterator it;
+        u64 gen = 0;
+    };
+    std::array<Recent, 4> recent_{};
+    u64 erase_gen_ = 1;
+    std::map<CacheKey, CachedTexture>::iterator Find(const CacheKey& key);
     CacheStats stats_;
     u64 frame_ = 1;
     u32 next_generation_ = 0;

@@ -340,6 +340,11 @@ static_assert(std::has_unique_object_representations_v<GasConfig>);
 // before gpu5 (every rounding and clamp): the marked keys are other pipelines, so one run draws both ways in turn.
 void SetShadersAsBefore(bool on);
 bool ShadersAsBefore();
+// The native renderer's images hold their textures' mipmap levels (gpu/native SetMipmaps sets it, at its start and at each
+// screen picture; off when nothing sets it): MakeKey then keeps lod_free only for a unit whose lod word has max_level 0, as a
+// unit with levels must choose its level. Off, lod_free as before (every image level 0 alone).
+void SetTextureLevels(bool on);
+bool TextureLevels();
 inline constexpr u32 kUserShadersAsBefore = 1u << 31;
 
 // ---- the key ---------------------------------------------------------------------------------------

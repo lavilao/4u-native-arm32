@@ -208,8 +208,10 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
     out.list = {};
     out.list_low = out.list_high = 0;
     out.index_source = nullptr;
+    out.index_source_paddr = 0;
     out.index_source_u16 = false;
     const u8* index_source = nullptr;
+    u32 index_source_paddr = 0;
     const auto next_buffer = [&]() -> VertexBuffer& {
         if (buffers_used == out.buffers.size()) {
             out.buffers.emplace_back();
@@ -345,6 +347,7 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
                 out.status = LoadStatus::Unmapped;
             } else {
                 index_source = p;
+                index_source_paddr = draw.vertex_base_address + draw.index_offset;
                 indices.resize(draw.num_vertices);
                 u32 lo = 0xFFFFFFFFu;
                 u32 hi = 0;
@@ -420,6 +423,7 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
         if (!copy_vertices) {
             buffer.data.clear();
             buffer.source = src;
+            buffer.source_paddr = static_cast<u32>(start);
             buffer.source_stride = loader.byte_count;
             continue;
         }
@@ -537,6 +541,7 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
         out.list_high = vertex_min + vertex_num - 1;
         out.count = static_cast<u32>(list.size());
         out.index_source = index_source;
+        out.index_source_paddr = index_source_paddr;
         out.index_source_u16 = source_u16;
         deferred_source_u16_ = source_u16;
         deferred_native_u8_ = native_u8;

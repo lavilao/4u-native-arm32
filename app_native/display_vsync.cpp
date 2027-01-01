@@ -137,8 +137,12 @@ void display_set_frame_rate(SDL_Window* window, float fps) {
 void display_frame_rate_refresh() {
     const char* off = std::getenv("MH4U_FRAME_RATE_VOTE");
     if (off != nullptr && std::strcmp(off, "0") == 0) return;
-    const float fps = g_vote_fps.load(std::memory_order_relaxed);
-    if (g_vote_window == nullptr || fps <= 0) return;
+    // (1.1) never below 60, as GameActivity.pickRefreshRate's display mode: a vote of 30 on a 60 Hz screen made Android 12
+    // and later give the app's vsync at 30 now and again (the display still at 60, the overrides of a fixed-source vote),
+    // and the pacing went from two vsyncs a frame to each picture when ready and back, choppy at a 30 FPS limit (Discord
+    // 1580474202094567525: a vivo with a single 60 Hz mode, the vsync measured at 16.5 and 33 ms by turns)
+    const float fps = std::max(g_vote_fps.load(std::memory_order_relaxed), 60.0f);
+    if (g_vote_window == nullptr || g_vote_fps.load(std::memory_order_relaxed) <= 0) return;
     auto* surface = static_cast<ANativeWindow*>(
         SDL_GetPointerProperty(SDL_GetWindowProperties(g_vote_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
     if (surface == nullptr) return;

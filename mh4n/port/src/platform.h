@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Port {
@@ -154,6 +155,38 @@ public:
     /// (true with no room, no peers, or peers that can't vote).
     virtual void VoteEndSkip(bool vote) = 0;
     virtual bool EndSkipAgreed() = 0;
+
+    /// The game's local wireless (its Gathering Hall over a room): 0 neither, 1 this console hosts the network (the
+    /// game's "Create"), 2 it is a guest of one. The default: 0 (a host with no local wireless of its own).
+    virtual int LocalWirelessRole() { return 0; }
+    /// A port message to every console of the room (a Wi-Fi packet of a type no 3DS frame uses): what the network's
+    /// host says its guests' games must use too (online.cpp's monster health). The default sends nothing.
+    virtual void SendHostMessage(const std::vector<std::uint8_t>& data) { static_cast<void>(data); }
+    /// The newest port message of the kind `magic` (its first 4 bytes) from the host of the network this console is a
+    /// guest of, once (false: none new, or this console is no guest). The default: none.
+    virtual bool TakeHostMessage(std::vector<std::uint8_t>* data, std::uint32_t magic) {
+        static_cast<void>(data), static_cast<void>(magic);
+        return false;
+    }
+    /// Every port message from the room since the last call, oldest first, each with its sender's address (the small
+    /// monsters' claims of online.cpp). The default: none.
+    virtual void TakePortMessages(std::vector<std::pair<std::array<std::uint8_t, 6>, std::vector<std::uint8_t>>>* out) {
+        out->clear();
+    }
+    /// The address of the local wireless network's host (on the host, its own); all zero outside a network.
+    virtual std::array<std::uint8_t, 6> LocalWirelessHost() { return {}; }
+
+    /// The thread id the kernel's svcGetThreadId gives for `handle` (0xFFFF8000: the calling guest thread) without the
+    /// system call: what the kernel looks up, read in place (hooks.cpp's GetThreadId hook point, 1.2). False when the
+    /// host can't (the Azahar build) or the handle is no thread's: the caller then makes the system call itself, which
+    /// answers as before.
+    virtual bool GuestThreadId(std::uint32_t handle, std::uint32_t* id) {
+        static_cast<void>(handle), static_cast<void>(id);
+        return false;
+    }
+    /// Whether the game runs in the native runtime's deterministic mode (--deterministic), whose clock counts the
+    /// cycles of the game's code and of its system calls: there the hooks leave the game's code as it is.
+    virtual bool Deterministic() { return false; }
 
     /// Whether the player's folders hold the game's add-on content (DLC) title with at least one content the host
     /// can read (the DLC the player imported). False where the host has none (the default).

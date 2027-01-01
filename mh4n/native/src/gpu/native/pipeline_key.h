@@ -165,7 +165,12 @@ struct PipelineKey {
     rhi::Format color_format = rhi::Format::Undefined;
     rhi::Format depth_format = rhi::Format::Undefined;
 
-    u64 Hash() const {
+    u64 Hash() const { return HashWith(fragment.kind == FragmentKind::Specialised ? fragment::HashKey(fragment.key) : 0); }
+
+    // Hash() with the fragment key's own hash given (render2: the renderer keeps it by the fragment key's serial, and a
+    // draw's key is told from the others without the 280 bytes hashed again): the same value as Hash() when
+    // `fragment_hash` is HashKey(fragment.key) for a specialised key and 0 for a fallback.
+    u64 HashWith(u64 fragment_hash) const {
         u64 h = HashCombine(0x504B4559ull, static_cast<u64>(pass), static_cast<u64>(vertex.kind), vertex.program);
         h = HashCombine(h, vertex.input.binding_count, vertex.input.attribute_count);
         for (u32 i = 0; i < vertex.input.binding_count; ++i) {
@@ -176,7 +181,7 @@ struct PipelineKey {
             h = HashCombine(h, a.location, a.binding, static_cast<u64>(a.format), a.offset);
         }
         h = HashCombine(h, static_cast<u64>(fixup), static_cast<u64>(fragment.kind), static_cast<u64>(fragment.uber));
-        h = HashCombine(h, fragment.kind == FragmentKind::Specialised ? fragment::HashKey(fragment.key) : 0);
+        h = HashCombine(h, fragment.kind == FragmentKind::Specialised ? fragment_hash : 0);
         h = HashFixedFunctionState(h, state);
         return HashCombine(h, static_cast<u64>(topology), static_cast<u64>(color_format), static_cast<u64>(depth_format));
     }

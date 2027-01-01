@@ -1,7 +1,8 @@
-// The chat over the game: chat_overlay.h. In the touch controls' look: a dark plate with a bronze edge and a gold rule;
-// each line on a wine-dark plate with its chat's colour at its left (Global gold, General green, Hub blue, a friend pink),
+// The chat over the game: chat_overlay.h. In the touch controls' look (app_palette.h): a dark plate with a lilac edge and
+// a gold rule; each line on a dark violet plate with its chat's colour at its left (Global gold, General green, Hub blue, a friend pink),
 // and its sender's name in a colour of its own (name_ink, 1.0.2).
 #include "chat_overlay.h"
+#include "../app_palette.h"
 
 #include <SDL3/SDL.h>
 
@@ -121,11 +122,11 @@ void overlay_draw(float w, float h) {
     const double now = SDL_GetTicks() / 1000.0;
     g_on_screen = wanted();
     const float bx = g_bx * w, by = g_by * h, br = radius();
-    const ImU32 plate = IM_COL32(28, 20, 15, 215), edge = IM_COL32(112, 76, 34, 255), rule = IM_COL32(222, 186, 96, 255),
-                cream = IM_COL32(244, 232, 200, 255);
+    const ImU32 plate = pal::alpha(pal::PLATE, 215), edge = pal::RIM, rule = pal::GOLD,
+                cream = pal::INK;
     if (g_on_screen) {  // (a round plate, a speech bubble in it, the lines not read in a red seal)
         dl->AddCircleFilled(ImVec2(bx, by + line), br, IM_COL32(0, 0, 0, 90), 40);
-        dl->AddCircleFilled(ImVec2(bx, by), br, g_drag && g_dragged ? IM_COL32(92, 62, 22, 235) : plate, 40);
+        dl->AddCircleFilled(ImVec2(bx, by), br, g_drag && g_dragged ? pal::alpha(pal::PLATE_LIT, 235) : plate, 40);
         dl->AddCircle(ImVec2(bx, by), br, edge, 40, line * 1.4f);
         dl->AddCircle(ImVec2(bx, by), br - line * 2.2f, rule, 40, std::max(1.f, line * .6f));
         const float bw = br * .95f, bh = br * .62f;
@@ -142,7 +143,7 @@ void overlay_draw(float w, float h) {
             snprintf(n, sizeof n, "%d", std::min(unread, 99));
             const float fs = br * .62f, rr = br * .42f;
             const ImVec2 c(bx + br * .72f, by - br * .72f);
-            dl->AddCircleFilled(c, rr, IM_COL32(176, 34, 30, 255), 24);
+            dl->AddCircleFilled(c, rr, pal::BADGE, 24);
             dl->AddCircle(c, rr, rule, 24, std::max(1.f, line * .6f));
             const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, n);
             dl->AddText(font, fs, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .5f), cream, n);
@@ -160,7 +161,7 @@ void overlay_draw(float w, float h) {
         const ImVec2 ms = font->CalcTextSizeA(fs * .8f, FLT_MAX, 0, tag.c_str()), ws = font->CalcTextSizeA(fs, FLT_MAX, 0, who.c_str());
         const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, std::max(fs * 4, wrap - ws.x - ms.x), text.c_str());
         const float pw = ms.x + ws.x + ts.x + 2 * pad, ph = std::max(ts.y, fs) + 2 * pad;
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pw, y + ph), faded(IM_COL32(24, 12, 11, 235), a));  // (1.0.2: darker, to read over grass and snow)
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pw, y + ph), faded(pal::alpha(pal::WELL, 235), a));  // (1.0.2: darker, to read over grass and snow)
         {  // (the edge as four lines: AddRect's arguments changed order between the ports' Dear ImGui versions)
             const ImU32 e = faded(edge, a);
             const float t = line * .7f;

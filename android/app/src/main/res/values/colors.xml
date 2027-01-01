@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#3F51B5</color>
-    <color name="colorPrimaryDark">#303F9F</color>
-    <color name="colorAccent">#FF4081</color>
+    <!-- The MH4U's dusk violet and gold, as the app's icon (Look.java and app_palette.h have the same) -->
+    <color name="colorPrimary">#221232</color>
+    <color name="colorPrimaryDark">#10071A</color>
+    <color name="colorAccent">#E2B65C</color>
 </resources>

@@ -16,6 +16,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -289,10 +291,15 @@ void SDLCALL AskOnMain(void* ud) {
     if (!SDL_ShowMessageBox(&m, &a->answer)) a->answer = -1;
 }
 // A question with buttons (the first one the default, the last one Esc's), on the main thread; the button chosen, -1 none.
-// MH4U_TEST_ANSWER=<n> (a test) answers every question with button n, unasked
+// MH4U_TEST_ANSWER=<n> (a test) answers every question with button n, unasked; <n>;<m>;... one answer for each question
+// in turn (the last one for every question after it)
 int Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons) {
     Log("asked: " + title + ": " + OneLine(text));
-    if (const std::string forced = TestEnv("MH4U_TEST_ANSWER"); !forced.empty()) {
+    if (std::string forced = TestEnv("MH4U_TEST_ANSWER"); !forced.empty()) {
+        if (const size_t cut = forced.find(';'); cut != std::string::npos) {
+            SetEnvironmentVariableA("MH4U_TEST_ANSWER", forced.c_str() + cut + 1);
+            forced.resize(cut);
+        }
         const int n = SDL_atoi(forced.c_str());
         Log("answered by MH4U_TEST_ANSWER: " + std::to_string(n));
         return n < static_cast<int>(buttons.size()) ? n : static_cast<int>(buttons.size()) - 1;
@@ -330,6 +337,44 @@ void SDLCALL Picked(void* ud, const char* const* list, int) {
     const std::string picked = list[0];
     Log("picked: " + picked);
     std::thread([d, picked] { d->then(picked); }).detach();
+}
+// (1.1, A9) Several files at once (Button images: a set of pictures to share), each given to `each` one after the other
+// on one thread, then `done` with how many went well of how many. MH4U_TEST_PICK (a test): the files, ';' between them
+struct DialogMany {
+    std::function<bool(const std::string&)> each;
+    std::function<void(int, int)> done;
+};
+void SDLCALL PickedMany(void* ud, const char* const* list, int) {
+    std::shared_ptr<DialogMany> d(static_cast<DialogMany*>(ud));
+    if (list == nullptr || list[0] == nullptr) return;  // (cancelled, or the dialog failed)
+    std::vector<std::string> picked;
+    for (int i = 0; list[i]; i++) picked.push_back(list[i]);
+    Log("picked: " + std::to_string(picked.size()) + " files");
+    std::thread([d, picked] {
+        int ok = 0;
+        for (const std::string& p : picked) ok += d->each(p) ? 1 : 0;
+        d->done(ok, (int)picked.size());
+    }).detach();
+}
+void PickFiles(const SDL_DialogFileFilter* filters, int n, std::function<bool(const std::string&)> each,
+               std::function<void(int, int)> done) {
+    auto* d = new DialogMany{std::move(each), std::move(done)};
+    const std::string forced = TestEnv("MH4U_TEST_PICK");
+    if (!forced.empty()) {
+        SetEnvironmentVariableA("MH4U_TEST_PICK", nullptr);
+        std::vector<std::string> files;
+        for (size_t at = 0, end; at <= forced.size(); at = end + 1) {
+            end = forced.find(';', at);
+            if (end == std::string::npos) end = forced.size();
+            if (end > at) files.push_back(forced.substr(at, end - at));
+        }
+        std::vector<const char*> list;
+        for (const std::string& f : files) list.push_back(f.c_str());
+        list.push_back(nullptr);
+        PickedMany(d, list.data(), 0);
+        return;
+    }
+    SDL_ShowOpenFileDialog(PickedMany, d, GameWindow(), filters, n, nullptr, true);
 }
 bool TestPick(Dialog* d) {
     std::string forced = TestEnv("MH4U_TEST_PICK");
@@ -589,8 +634,17 @@ void ImportMod(const std::string& picked, bool folder) {
 struct SaveInfo {
     bool valid = false;
     int hunters = 0;
+    uint64_t size = 0;  // (1.2: every file of its title folders and extra data)
+    std::string names;  // (1.2: the hunters' names where they read as plain text; none in MH4U's ciphered slots)
     fs::file_time_type time = fs::file_time_type::min();
 };
+uint64_t TreeSize(const fs::path& p) {
+    if (IsFile(p)) return SizeOf(p);
+    uint64_t n = 0;
+    for (const fs::path& f : Kids(p, false)) n += SizeOf(f);
+    for (const fs::path& d : Kids(p, true)) n += TreeSize(d);
+    return n;
+}
 SaveInfo DescribeSave(const fs::path& root) {
     SaveInfo i;
     for (const char* t : TITLES) {
@@ -600,8 +654,15 @@ SaveInfo DescribeSave(const fs::path& root) {
         i.time = std::max(i.time, TimeOf(d / "system"));
         for (int u = 1; u <= 3; u++)
             if (const fs::path f = d / ("user" + std::to_string(u)); SizeOf(f) > 0) i.hunters++, i.time = std::max(i.time, TimeOf(f));
+        i.size += TreeSize(d) + SizeOf(MetaFile(root, t)) + TreeSize(ExtDir(root, t));
     }
     return i;
+}
+std::string SizeText(uint64_t b) {
+    char s[32];
+    if (b >= (1u << 20)) std::snprintf(s, sizeof s, "%.1f MB", b / 1048576.0);
+    else std::snprintf(s, sizeof s, "%llu KB", static_cast<unsigned long long>(std::max<uint64_t>(1, (b + 1023) / 1024)));
+    return s;
 }
 std::string When(fs::file_time_type t) {
     if (t == fs::file_time_type::min()) return "?";
@@ -616,9 +677,41 @@ std::string When(fs::file_time_type t) {
 }
 std::string SaveLine(const SaveInfo& i, bool es) {
     if (!i.valid) return es ? "sin partida" : "no save";
-    const std::string who = es ? (i.hunters == 1 ? "1 cazador" : std::to_string(i.hunters) + " cazadores")
-                               : (i.hunters == 1 ? "1 hunter" : std::to_string(i.hunters) + " hunters");
-    return who + (es ? " · guardada el " : " · saved ") + When(i.time);
+    const std::string who = !i.names.empty() ? i.names
+                            : es ? (i.hunters == 1 ? "1 cazador" : std::to_string(i.hunters) + " cazadores")
+                                 : (i.hunters == 1 ? "1 hunter" : std::to_string(i.hunters) + " hunters");
+    return who + (es ? " · guardada el " : " · saved ") + When(i.time) + " · " + SizeText(i.size);
+}
+// ---- 1.2: a file's CRC-32 (the copy checked, and the save's fingerprint)
+uint32_t Crc32(const fs::path& p) {
+    static uint32_t table[256];
+    static const bool made = [] {
+        for (uint32_t n = 0; n < 256; n++) {
+            uint32_t c = n;
+            for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        return true;
+    }();
+    (void)made;
+    std::ifstream in(p, std::ios::binary);
+    uint32_t c = 0xFFFFFFFFu;
+    std::vector<char> buf(1 << 16);
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        for (std::streamsize i = 0; i < in.gcount(); i++) c = table[(c ^ static_cast<unsigned char>(buf[i])) & 0xFF] ^ (c >> 8);
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+// Every file of `from`'s tree is in `to`, the same bytes; throws Fail
+void SameTree(const fs::path& from, const fs::path& to) {
+    if (IsDir(from)) {
+        for (const fs::path& f : Kids(from, false))
+            if (Name(f)[0] != '.') SameTree(f, to / f.filename());
+        for (const fs::path& d : Kids(from, true)) SameTree(d, to / d.filename());
+        return;
+    }
+    if (!IsFile(to) || SizeOf(from) != SizeOf(to) || Crc32(from) != Crc32(to)) throw Fail{"unwritable", "the copy of " + U(from) + " differs"};
 }
 // A copy of the save of root in save_backups/<date>-<what>/<title>/{data, extdata, 00000001.metadata}
 fs::path Backup(const fs::path& root, const std::string& what) {
@@ -669,6 +762,12 @@ void CopySave(const fs::path& from, const fs::path& to) {
     }
     DeleteTree(incoming);
     DeleteTree(old);
+    // (1.2) checked: every file of the save is there with the same bytes
+    for (const std::string& t : titles) {
+        SameTree(DataDir(from, t), DataDir(to, t));
+        if (IsFile(MetaFile(from, t))) SameTree(MetaFile(from, t), MetaFile(to, t));
+        if (IsDir(ExtDir(from, t))) SameTree(ExtDir(from, t), ExtDir(to, t));
+    }
 }
 
 // ---- Import save: what a folder holds
@@ -985,12 +1084,24 @@ void ExportSave(const std::string& picked) {
     Explore(out, false);
 }
 
+constexpr const char* kKhornePort = "MH4U";      // (1.2, khorne-ports: this port's folder there, khorne_ports.inc)
+constexpr const char* kMarker = ".mh4u-in-use";  // (the in-use mark: SaveFolder.java's MARKER)
+constexpr const char* kMarkFile = "mh4u-in-use.txt";  // (1.2: the same, visible: SaveFolder.java's MARK_FILE)
+#include "khorne_ports.inc"
+
 // Save folder (SaveFolderActivity): a change waits in save_folder_pending.txt and is applied before the game starts again
 void SaveFolderChosen(const std::string& picked) {
     const bool es = Spanish();
     const std::string title = es ? "CARPETA DE PARTIDAS" : "SAVE FOLDER", ok = es ? "Entendido" : "OK";
     fs::path to = P(picked);
-    if (!DescribeSave(to).valid && DescribeSave(to / "MH4U save").valid) to /= "MH4U save";
+    // (1.2) khorne-ports, or its folder for this port: as "Use khorne-ports" does (never a "<port> save" inside it)
+    if (Lower(Name(to)) == kKhorne || (Lower(Name(to)) == Lower(kKhornePort) && Lower(Name(to.parent_path())) == kKhorne)) {
+        KhorneAt(KhorneRootOf(to));
+        return;
+    }
+    // (1.2) as Android's SaveFolder.resolve, so both use the same folder: one with the save in it as it is; else its
+    // "MH4U save" (made there when it isn't)
+    if (!DescribeSave(to).valid && Lower(Name(to)) != Lower("MH4U save")) to /= "MH4U save";
     if (Under(to, Home()) || Under(Home(), to) || Lower(U(to)) == Lower(U(Home()))) {
         Ask(title, es ? "Esa es la carpeta del programa (o la contiene). Elige otra." : "That is the program's own folder (or holds it). Choose another one.", {ok});
         return;
@@ -1029,16 +1140,38 @@ void SaveFolderAction() {
     const bool es = Spanish();
     const std::string now = pc_paths().save_folder, own = pc_paths().own_saves;
     const bool chosen = Lower(now) != Lower(own);
-    std::vector<std::string> buttons = {es ? "Elegir carpeta" : "Choose a folder"};
+    // (1.2) khorne-ports first, and Sync between devices
+    const bool khorne = !UsesKhorne();
+    std::vector<std::string> buttons;
+    if (khorne) buttons.push_back(es ? "Usar khorne-ports (sincronizar)" : "Use khorne-ports (sync)");
+    buttons.push_back(es ? "Elegir carpeta" : "Choose a folder");
+    buttons.push_back(es ? "Sincronizar entre dispositivos" : "Sync between devices");
     if (chosen) buttons.push_back(es ? "Volver a la carpeta propia" : "Back to the game's own folder");
     buttons.push_back(es ? "Cancelar" : "Cancel");
-    const int a = Ask(es ? "CARPETA DE PARTIDAS" : "SAVE FOLDER",
-                      (es ? "La partida está en " : "The save is kept in ") + now + " (" + SaveLine(DescribeSave(SaveRoot()), es) + ").\n\n" +
-                          (es ? "Puedes elegir otra carpeta, por ejemplo una que una app de sincronización comparte con tus otros "
-                                "equipos. Nada se pisa sin preguntar: la partida que no sigue queda en save_backups."
-                              : "You can choose another folder, for example one a sync app shares with your other devices. Nothing is "
-                                "overwritten without asking: the save that doesn't go on is kept in save_backups."),
-                      buttons);
+    int a = Ask(es ? "CARPETA DE PARTIDAS" : "SAVE FOLDER",
+                (es ? "La partida está en " : "The save is kept in ") + now + " (" + SaveLine(DescribeSave(SaveRoot()), es) + ").\n\n" +
+                    (es ? "Puedes elegir otra carpeta, por ejemplo una que una app de sincronización comparte con tus otros "
+                          "equipos. Nada se pisa sin preguntar: la partida que no sigue queda en save_backups."
+                        : "You can choose another folder, for example one a sync app shares with your other devices. Nothing is "
+                          "overwritten without asking: the save that doesn't go on is kept in save_backups.") +
+                    (khorne ? (es ? "\n\nkhorne-ports: una carpeta para las partidas de todos los ports de KHORNE, con una carpeta por "
+                                    "juego, para sincronizar con tu nube."
+                                  : "\n\nkhorne-ports: one folder for the saves of every KHORNE port, a folder for each game, to sync "
+                                    "with your cloud.")
+                            : (es ? "\n\nEstá en khorne-ports: sincroniza esa carpeta para llevarla a tus otros dispositivos."
+                                  : "\n\nIt is in khorne-ports: sync that folder to take it to your other devices.")),
+                buttons);
+    if (khorne && a == 0) {
+        KhorneAction();
+        return;
+    }
+    if (khorne && a > 0) a--;  // (the buttons as before: Choose a folder, then Sync between devices, then Back)
+    if (a == 1) {
+        SyncHelp();
+        return;
+    }
+    if (a == 2) a = chosen ? 1 : -1;
+    else if (a > 2) a = -1;
     if (a == 0) {
         SDL_RunOnMainThread([](void*) { PickFolder(SaveFolderChosen); }, nullptr, false);
     } else if (chosen && a == 1) {
@@ -1076,8 +1209,12 @@ std::string ApplySaveFolder() {
             const SaveInfo there = DescribeSave(to), here = DescribeSave(from);
             if (Lower(U(to)) != Lower(U(from))) {
                 if (!keep_folder || !there.valid) {
-                    if (there.valid) Backup(to, "folder");
-                    if (here.valid) CopySave(from, to);
+                    // (1.2: also files there that aren't a whole save - a sync app's half-brought one -: never written over unkept)
+                    if (there.valid || Fingerprint(to) != 0) Backup(to, "folder");
+                    if (here.valid) {
+                        CopySave(from, to);     // (copied and checked: CopySave)
+                        Backup(from, "moved");  // (1.2: a copy of it kept too; only then the folder is used)
+                    }
                 } else if (here.valid) {
                     Backup(from, "device");
                 }
@@ -1729,6 +1866,9 @@ fs::path ImagesDir() {
     std::string chosen = ReadText(Home() / "save_folder.txt");
     chosen = chosen.substr(0, chosen.find_first_of("\r\n"));
     while (!chosen.empty() && (chosen.back() == ' ' || chosen.back() == '/')) chosen.pop_back();
+    std::string low = "/" + chosen + "/";  // (1.2: in khorne-ports the profiles stay on each device, touch.cpp profiles_dir)
+    for (char& c : low) if (c == '\\') c = '/';
+    if (low.find("/khorne-ports/") != std::string::npos || low.find("/khorne-ports-test/") != std::string::npos) chosen.clear();
     return (chosen.empty() ? Home() : P(chosen)) / "layout profiles" / "images";
 }
 std::string PictureName(std::string n) {  // (PicturesActivity's safeName)
@@ -1801,19 +1941,27 @@ std::string PictureToPng(const fs::path& from, const fs::path& to, bool es) {
     if (SUCCEEDED(init)) CoUninitialize();
     return error;
 }
-void ImportPicture(const std::string& picked) {
-    const bool es = Spanish();
+// One picture copied as PNG into the images folder; "" or why not. (1.1, A9) What was copied is listed in the folder's
+// .batch: named after a button (attack.png, bow-fire.png), it goes on it by itself (touch.cpp pictures_batch_poll)
+std::string CopyPicture(const std::string& picked, std::string* name_out) {
     const fs::path dir = ImagesDir();
     std::error_code ec;
     fs::create_directories(dir, ec);
     const std::string name = PictureName(Name(P(picked)));
-    const std::string error = PictureToPng(P(picked), dir / P(name), es);
-    if (error.empty()) {
-        Log("picture: " + U(dir / P(name)));
+    const std::string error = PictureToPng(P(picked), dir / P(name), Spanish());
+    if (!error.empty()) return error;
+    Log("picture: " + U(dir / P(name)));
+    if (FILE* f = _wfopen((dir / L".batch").c_str(), L"ab")) std::fprintf(f, "%s\n", name.c_str()), std::fclose(f);
+    if (name_out) *name_out = name;
+    return "";
+}
+void ImportPicture(const std::string& picked) {
+    std::string name;
+    const std::string error = CopyPicture(picked, &name);
+    if (error.empty())
         Notice("Done: " + name + ". Pick it in the layout editor with Picture.", "Listo: " + name + ". Elígela en el editor con Imagen.");
-    } else {
+    else
         Notice("It couldn't be done: " + error, "No se pudo: " + error);
-    }
 }
 // (1.0.2) Controls > Control profiles > Export: the .zip touch.cpp made in profile_export/ (touch_profile_export_app: the
 // profile, its pictures and its combined buttons) copied into the folder the player picks, as Android's ProfileZipActivity
@@ -1850,12 +1998,19 @@ std::vector<std::pair<std::string, std::string>> pc_files_before_game(const std:
     const bool es = Spanish();
     TestActions();
     std::vector<std::pair<std::string, std::string>> notices;
-    if (IsFile(Home() / "save_folder_pending.txt")) {
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && !KhorneLegacy(es)) KhorneOffer(es);  // (1.2: 1.1's "<port> save" in khorne-ports moved up; khorne-ports made by another port: offered once, applied now on Yes)
+        if (!IsFile(Home() / "save_folder_pending.txt")) continue;
         if (const std::string error = ApplySaveFolder(); !error.empty())
             notices.push_back({es ? "CARPETA DE PARTIDAS" : "SAVE FOLDER",
                                (es ? "No se pudo cambiar la carpeta de partidas: " : "The save folder couldn't be changed: ") + error});
         pc_paths_reload_saves();
         Log("saves in " + pc_paths().save_folder);
+    }
+    if (!StartGate(es)) {  // (1.2: the in-use mark, the sync app's copies, the save from another device)
+        Log("the save is open on another device: the player left");
+        SDL_Quit();
+        std::exit(0);
     }
     if (auto n = ApplySaveImport(es); !n.first.empty()) notices.push_back(n);
     ApplyExtra();
@@ -1895,9 +2050,21 @@ bool pc_files_action(const std::string& m) {
         PickFile(zip, 1, [](const std::string& p) { ImportMod(p, false); });
         return true;
     }
-    if (m == "importPictures") {  // (Button images, the layout editor's Add pictures: one picture at a time, as Android's)
+    if (m == "importPictures") {  // (Button images, the layout editor's Add pictures: one or many at once, 1.1 A9)
         static const SDL_DialogFileFilter pics[] = {{"Pictures", "png;jpg;jpeg;webp;bmp;gif"}, {"All files", "*"}};
-        PickFile(pics, 2, ImportPicture);
+        auto last = std::make_shared<std::string>(), why = std::make_shared<std::string>();
+        PickFiles(pics, 2, [last, why](const std::string& p) {
+            std::string name;
+            const std::string error = CopyPicture(p, &name);
+            if (error.empty()) *last = name;
+            else *why = Name(P(p)) + ": " + error;
+            return error.empty();
+        }, [last, why](int ok, int all) {
+            if (!why->empty()) Notice("It couldn't be done: " + *why, "No se pudo: " + *why);
+            else if (all > 1) Notice("Done: " + std::to_string(ok) + " pictures. Those named after a button are already on it.",
+                                     "Listo: " + std::to_string(ok) + " imágenes. Las que tienen el nombre de un botón ya están en él.");
+            else Notice("Done: " + *last + ". Pick it in the layout editor with Picture.", "Listo: " + *last + ". Elígela en el editor con Imagen.");
+        });
         return true;
     }
     if (m == "exportProfile") {  // (1.0.2: a control profile's .zip, into a folder the player picks)

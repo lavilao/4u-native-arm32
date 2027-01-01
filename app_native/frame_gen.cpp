@@ -13,9 +13,12 @@
 //  3. at 1/16, 1/8 and 1/4 (a vector per 32, 16 and 16 pixels) each level takes the coarser one's four vectors round the
 //     block, their mix and no motion, the best a 3x3 step further, at 1/4 below a texel by a parabola; a small cost for
 //     leaving the coarser level's mix;
-//  4. a 3x3 median of the field;
+//  4. a 3x3 median of the field, and how far apart the nine vectors were (a sign of an edge between motions);
 //  5. the picture: each pixel takes A at x - t v and B at x + (1 - t) v (t = k / n), their blend where they agree and,
 //     where they don't (something uncovered or covered), the one nearer A and B's blend at x (a median of the three).
+//     v is the field's blend at x or, at an edge between motions (a moving thing's: the blend is neither's, and the
+//     ground beside a running hunter was dragged with him, a smear), the one of the blend and the nine blocks' vectors
+//     round x that A and B agree best on there (their 4x4 luma and the pixels).
 //     Pixels the same in A and B, and every pixel inside a part of the game's HUD (the hooks' boxes: the clock, the bars,
 //     the sharpness, the plates, the map, the target camera, the item bar), take B's own: the HUD is never warped, and a
 //     sample that would land in a HUD box is not used. Where the match is poor (a cut to another scene, smoke, a flash)
@@ -30,6 +33,10 @@
 //                              made); nothing extra is presented. MH4U_FRAMEGEN_EVAL_EVERY=<frames> (20),
 //                              MH4U_FRAMEGEN_EVAL_AT=<s> after the first frame, MH4U_FRAMEGEN_EVAL_FROM=<n>: from the
 //                              n-th top picture on (a scripted run's game frame, near enough at the game's own rate)
+//   MH4U_FRAMEGEN_REPLAY=<dir> (tests, with EVAL) each sample made from that folder's fgeval_<i>_a/b.bmp (an earlier
+//                              run's, the same size) instead of the game's pictures, without HUD boxes, and only its
+//                              made one saved: two builds, or the two ways below, compared on the same pictures
+//   MH4U_FRAMEGEN_EDGE=0       (tests) the field's blend at every pixel, as before 1.0.2.7 (step 5)
 #include "frame_gen.h"
 
 #include <EGL/egl.h>
@@ -176,17 +183,25 @@ constexpr const char* kClean = FG_FRAG_HEAD
     "  vec4 v[9];\n"
     "  for (int y = -1; y <= 1; y++)\n"
     "    for (int x = -1; x <= 1; x++) v[(y + 1) * 3 + x + 1] = texelFetch(vi, clamp(p + ivec2(x, y), ivec2(0), hi), 0);\n"
+    "  vec2 lo = v[0].xy, up = v[0].xy;  // (in w: how far apart the nine are, step 5's sign of an edge)\n"
+    "  for (int i = 1; i < 9; i++) lo = min(lo, v[i].xy), up = max(up, v[i].xy);\n"
     "  S(1, 2) S(4, 5) S(7, 8) S(0, 1) S(3, 4) S(6, 7) S(1, 2) S(4, 5) S(7, 8) S(0, 3) S(5, 8) S(4, 7) S(3, 6)\n"
     "  S(1, 4) S(2, 5) S(4, 7) S(4, 2) S(6, 4) S(4, 2)\n"
-    "  o = v[4];\n"
+    "  o = vec4(v[4].xyz, max(up.x - lo.x, up.y - lo.y));\n"
     "}\n";
 
 constexpr const char* kCompose = FG_FRAG_HEAD
-    "uniform sampler2D pa, pb, vf, hm;  // hm: B's 1/4 level, its green the HUD's mask\n"
-    "uniform vec4 a, b, c;  // a: size, 1 / size; b: t, -, the same-pixel threshold, HUD boxes; c: 1 / the field in pixels, the poor-match range\n"
+    "uniform sampler2D pa, pb, vf, hm, ma;  // hm, ma: B's and A's 1/4 levels (red the luma, green the HUD's mask)\n"
+    "uniform vec4 a, b, c, d;  // a: size, 1 / size; b: t, -, the same-pixel threshold, HUD boxes; c: 1 / the field in pixels, the poor-match range; d.xy: 1 / the 1/4 level in pixels, d.z: 1 the edges' choice\n"
     "bool in_hud(vec2 x) { return texelFetch(hm, ivec2(x * 0.25), 0).g > 0.5; }\n"
-    "float maxc(vec4 d) { return max(max(d.r, d.g), d.b); }\n"
+    "float maxc(vec4 q) { return max(max(q.r, q.g), q.b); }\n"
     "vec4 med3(vec4 x, vec4 y, vec4 z) { return max(min(x, y), min(max(x, y), z)); }\n"
+    "float t;\n"
+    "float mis(vec2 x, vec2 v) {  // how far A at x - t v and B at x + (1 - t) v are apart\n"
+    "  vec2 xa = x - t * v, xb = x + (1.0 - t) * v;\n"
+    "  return abs(texture(ma, xa * d.xy).r - texture(hm, xb * d.xy).r)\n"
+    "       + 0.5 * maxc(abs(texture(pa, xa * a.zw) - texture(pb, xb * a.zw)));\n"
+    "}\n"
     "void main() {\n"
     "  ivec2 p = ivec2(gl_FragCoord.xy);\n"
     "  vec4 c1 = texelFetch(pb, p, 0), c0 = texelFetch(pa, p, 0);\n"
@@ -194,8 +209,18 @@ constexpr const char* kCompose = FG_FRAG_HEAD
     "  vec4 r = c1;\n"
     "  if (maxc(abs(c1 - c0)) > b.z && !in_hud(x)) {\n"
     "    vec4 m = texture(vf, x * c.xy);\n"
-    "    float t = b.x;\n"
-    "    vec2 xa = x - t * m.xy, xb = x + (1.0 - t) * m.xy;\n"
+    "    t = b.x;\n"
+    "    vec2 v = m.xy;\n"
+    "    if (d.z > 0.5 && m.w > 0.5) {  // (an edge between motions: the best of the blend and the nine round x)\n"
+    "      ivec2 hi = textureSize(vf, 0) - 1, q0 = ivec2(x * 0.0625) - 1;\n"
+    "      float best = mis(x, v);\n"
+    "      for (int i = 0; i < 9; i++) {\n"
+    "        vec2 w = texelFetch(vf, clamp(q0 + ivec2(i % 3, i / 3), ivec2(0), hi), 0).xy;\n"
+    "        float s = mis(x, w) + 0.01;\n"
+    "        if (s < best) { best = s; v = w; }\n"
+    "      }\n"
+    "    }\n"
+    "    vec2 xa = x - t * v, xb = x + (1.0 - t) * v;\n"
     "    bool oka = all(greaterThanEqual(xa, vec2(0.0))) && all(lessThan(xa, a.xy)) && !in_hud(xa);\n"
     "    bool okb = all(greaterThanEqual(xb, vec2(0.0))) && all(lessThan(xb, a.xy)) && !in_hud(xb);\n"
     "    vec4 sa = texture(pa, xa * a.zw), sb = texture(pb, xb * a.zw);\n"
@@ -231,7 +256,7 @@ struct Prog {
     GLuint id = 0;
     GLint u[16] = {};
 };
-enum { U_A, U_B, U_C, U_HUD, U_T0, U_T1, U_T2, U_T3 };
+enum { U_A, U_B, U_C, U_HUD, U_T0, U_T1, U_T2, U_T3, U_D };
 
 GLuint Compile(GLenum kind, const char* text, const char* name) {
     GLuint s = glCreateShader(kind);
@@ -273,6 +298,7 @@ bool Link(Prog& p, const char* frag, const char* name, const char* const* sample
     p.u[U_B] = glGetUniformLocation(p.id, "b");
     p.u[U_C] = glGetUniformLocation(p.id, "c");
     p.u[U_HUD] = glGetUniformLocation(p.id, "hud");
+    p.u[U_D] = glGetUniformLocation(p.id, "d");
     glUseProgram(p.id);
     for (int i = 0; i < ns; ++i) glUniform1i(glGetUniformLocation(p.id, samplers[i]), i);
     return true;
@@ -322,7 +348,8 @@ struct State {
     double eval_at = 0;
     unsigned eval_from = 0, calls = 0;
     std::chrono::steady_clock::time_point first{};
-    std::string eval_dir;
+    std::string eval_dir, replay_dir;
+    bool edge = true;
 } g;
 
 bool g_enabled = false;
@@ -370,10 +397,10 @@ bool Setup() {
     static const char* const s2[] = {"la", "lb"};
     static const char* const s3[] = {"la", "lb", "vp"};
     static const char* const sv[] = {"vi"};
-    static const char* const sc[] = {"pa", "pb", "vf", "hm"};
+    static const char* const sc[] = {"pa", "pb", "vf", "hm", "ma"};
     if (!Link(g.down, kDown, "down", s1, 1) || !Link(g.search, kSearch, "search", s2, 2) ||
         !Link(g.refine, kRefine, "refine", s3, 3) || !Link(g.clean, kClean, "clean", sv, 1) ||
-        !Link(g.compose, kCompose, "compose", sc, 4)) {
+        !Link(g.compose, kCompose, "compose", sc, 5)) {
         std::fprintf(stderr, "[Info] App: frame generation's shaders could not be made: off\n");
         return false;
     }
@@ -595,6 +622,11 @@ void SaveBmp(const Tex& t, const char* tag) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.name, 0);
     SDL_Surface* sf = SDL_CreateSurface(t.w, t.h, SDL_PIXELFORMAT_RGBA32);
     if (sf == nullptr) return;
+    // (the pack state as the defaults: a pixel-pack buffer or a row length the window's renderer left bound read a
+    // smeared picture, or none, on the PC's desktop GL)
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4), glPixelStorei(GL_PACK_ROW_LENGTH, 0), glPixelStorei(GL_PACK_SKIP_ROWS, 0),
+        glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glReadPixels(0, 0, t.w, t.h, GL_RGBA, GL_UNSIGNED_BYTE, sf->pixels);  // (row 0 = the picture's top: kept so)
     for (int y = 0; y < t.h; ++y)
         for (int x = 0; x < t.w; ++x) static_cast<std::uint8_t*>(sf->pixels)[(static_cast<size_t>(y) * sf->pitch) + x * 4 + 3] = 255;
@@ -602,6 +634,27 @@ void SaveBmp(const Tex& t, const char* tag) {
     std::snprintf(path, sizeof path, "%s/fgeval_%03d_%s.bmp", g.eval_dir.c_str(), g.eval_no, tag);
     if (!SDL_SaveBMP(sf, path)) std::fprintf(stderr, "[Warning] App: frame generation: %s not saved: %s\n", path, SDL_GetError());
     SDL_DestroySurface(sf);
+}
+
+// (tests, MH4U_FRAMEGEN_REPLAY) an earlier run's sample picture into t, as SaveBmp wrote it (row 0 the picture's top)
+bool LoadBmp(const Tex& t, const char* tag) {
+    char path[512];
+    std::snprintf(path, sizeof path, "%s/fgeval_%03d_%s.bmp", g.replay_dir.c_str(), g.eval_no, tag);
+    SDL_Surface* raw = SDL_LoadBMP(path);
+    SDL_Surface* sf = raw != nullptr ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    if (raw != nullptr) SDL_DestroySurface(raw);
+    if (sf == nullptr || sf->w != t.w || sf->h != t.h) {
+        std::fprintf(stderr, "[Warning] App: frame generation: %s not replayed (%s)\n", path, sf ? "another size" : SDL_GetError());
+        if (sf != nullptr) SDL_DestroySurface(sf);
+        return false;
+    }
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4), glPixelStorei(GL_UNPACK_ROW_LENGTH, 0), glPixelStorei(GL_UNPACK_SKIP_ROWS, 0),
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glBindTexture(GL_TEXTURE_2D, t.name);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, t.w, t.h, GL_RGBA, GL_UNSIGNED_BYTE, sf->pixels);
+    SDL_DestroySurface(sf);
+    return true;
 }
 }  // namespace
 
@@ -621,6 +674,10 @@ SDL_Texture* frame_gen_make(SDL_Renderer* renderer, SharedScreenView& view, int 
         const char* d = std::getenv("MH4U_FRAMEGEN_DIR");
         const char* ext = SDL_GetAndroidExternalStoragePath();
         g.eval_dir = d != nullptr ? d : ext != nullptr ? ext : ".";
+        const char* rp = std::getenv("MH4U_FRAMEGEN_REPLAY");
+        g.replay_dir = rp != nullptr ? rp : "";
+        const char* ed = std::getenv("MH4U_FRAMEGEN_EDGE");
+        g.edge = ed == nullptr || std::atoi(ed) != 0;
         if (g.eval_left > 0)
             std::fprintf(stderr, "[Info] App: frame generation: %d quality samples, one every %d frames, from %.0f s, into %s\n",
                          g.eval_left, g.eval_every, g.eval_at, g.eval_dir.c_str());
@@ -735,18 +792,22 @@ SDL_Texture* frame_gen_make(SDL_Renderer* renderer, SharedScreenView& view, int 
         boxes[nb][2] = hud[i].r[2] * w + 3, boxes[nb][3] = hud[i].r[3] * h + 3;
         ++nb;
     }
-    {  // 1. B's levels: 1/4 from the picture, then 1/8, 1/16 and 1/32
+    const int a = (slot + 3 - gap) % 3;
+    const auto levels = [&](int s) {  // 1. B's levels: 1/4 from the picture, then 1/8, 1/16 and 1/32
         const bool lin[] = {true};
         glUseProgram(g.down.id);
         for (int k = 1; k <= 4; ++k) {
-            const Tex* src[] = {k == 1 ? &g.up[slot] : &g.lv[slot][k - 1]};
+            const Tex* src[] = {k == 1 ? &g.up[s] : &g.lv[s][k - 1]};
             glUniform4f(g.down.u[U_A], 1.0f / src[0]->w, 1.0f / src[0]->h, static_cast<float>(g.lw[k]), static_cast<float>(g.lh[k]));
             glUniform4f(g.down.u[U_B], k == 1 ? 0.0f : 1.0f, k == 1 ? static_cast<float>(nb) : 0.0f, 0, 0);
             if (k == 1 && nb) glUniform4fv(g.down.u[U_HUD], nb, &boxes[0][0]);
-            Pass(g.down, g.lv[slot][k], src, lin, 1);
+            Pass(g.down, g.lv[s][k], src, lin, 1);
         }
-    }
-    const int a = (slot + 3 - gap) % 3;
+    };
+    // (tests) an earlier run's pair instead of the game's, A's levels made again from it
+    const bool replay = make && eval && !g.replay_dir.empty() && LoadBmp(g.up[slot], "b") && LoadBmp(g.up[a], "a");
+    if (replay) nb = 0, levels(a);
+    levels(slot);
     if (make) {
         // 2-4. a full search at 1/32, refined at 1/16, 1/8 and 1/4, and the median
         const bool nn[] = {false, false, false};
@@ -775,9 +836,10 @@ SDL_Texture* frame_gen_make(SDL_Renderer* renderer, SharedScreenView& view, int 
         glUniform4f(g.compose.u[U_A], static_cast<float>(w), static_cast<float>(h), 1.0f / w, 1.0f / h);
         glUniform4f(g.compose.u[U_B], t, 1, 1.5f / 255.0f, 0);
         glUniform4f(g.compose.u[U_C], 1.0f / (16.0f * g.fw[1]), 1.0f / (16.0f * g.fh[1]), 0.10f, 0.25f);
-        const Tex* sp[] = {&g.up[a], &g.up[slot], &g.vm, &g.lv[slot][1]};
-        const bool lp[] = {true, true, true, false};
-        Pass(g.compose, g.gen, sp, lp, 4);
+        glUniform4f(g.compose.u[U_D], 1.0f / (4.0f * g.lw[1]), 1.0f / (4.0f * g.lh[1]), g.edge ? 1.0f : 0.0f, 0);
+        const Tex* sp[] = {&g.up[a], &g.up[slot], &g.vm, &g.lv[slot][1], &g.lv[a][1]};
+        const bool lp[] = {true, true, true, true, true};
+        Pass(g.compose, g.gen, sp, lp, 5);
     }
     if (make && g.timer) {
         p_glEndQuery(kTimeElapsed);
@@ -786,7 +848,8 @@ SDL_Texture* frame_gen_make(SDL_Renderer* renderer, SharedScreenView& view, int 
         ++g.made_no;
     }
     if (make && eval) {  // (the earlier, the truth between, the later, the made one)
-        SaveBmp(g.up[a], "a"), SaveBmp(g.up[(slot + 2) % 3], "t"), SaveBmp(g.up[slot], "b"), SaveBmp(g.gen, "g");
+        if (!replay) SaveBmp(g.up[a], "a"), SaveBmp(g.up[(slot + 2) % 3], "t"), SaveBmp(g.up[slot], "b");
+        SaveBmp(g.gen, "g");
         ++g.eval_no;
         g.eval_frame = g.n_game;
         if (--g.eval_left == 0) std::fprintf(stderr, "[Info] App: frame generation: quality samples done\n");

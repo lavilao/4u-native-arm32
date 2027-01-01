@@ -615,6 +615,13 @@ void After(RCtx* ctx) {
             why = ": the hunter holds an item up";
             break;
         }
+        // (fix1208) the game's own chance ended the point with gathers left (0x005b95b0, past its sure ones: the
+        // gathering skills make it rarer): the console's rule, the same as gathering it one press at a time. A player
+        // took the few items for the option failing ("a veces funciona y a veces no")
+        if (counted == 2 && left > 1 && sure == 0) {
+            why = ": the game's own chance ended the point (as one press at a time would)";
+            break;
+        }
     }
     Log(fmt::format("gather: {} more from the point{}{}{}{}", more, why, ToolType(type) ? " (with a tool)" : "",
                     gives.empty() ? "" : "; gives:", gives));

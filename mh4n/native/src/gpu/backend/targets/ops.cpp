@@ -312,6 +312,9 @@ void Recorder::BeginTargetPass(const TargetPassDesc& desc) {
     r.vulkan_list()->setFramebuffer(pass.framebuffer);
     // the render area (plume patch 15): a tile-based GPU loads and stores the attachments only there
     r.vulkan_list()->renderArea = VkRect2D{{pass.area.x, pass.area.y}, {pass.area.width, pass.area.height}};
+    if (r.backend->whole_render_area) {  // (an Adreno on a Vulkan 1.1 driver: Backend::Impl::whole_render_area)
+        r.vulkan_list()->renderArea = VkRect2D{{0, 0}, {first.width, first.height}};
+    }
     // the colour not loaded but cleared (plume patch 20): the pass's first draw writes all of the render area. Not where a
     // clear may not be a load op (Backend::Impl::clear_load_ops, an Adreno on a Vulkan 1.1 driver): loaded there, which
     // the first draw writes over the same
@@ -391,6 +394,10 @@ Image& Recorder::FeedbackCopy(Image& target) {
         if (resumed.depth != nullptr) Transition(r, *resumed.depth, RenderTextureLayout::DEPTH_WRITE);
         r.vulkan_list()->setFramebuffer(resumed.framebuffer);
         r.vulkan_list()->renderArea = VkRect2D{{resumed.area.x, resumed.area.y}, {resumed.area.width, resumed.area.height}};
+        if (r.backend->whole_render_area) {
+            const Image::Impl& whole = resumed.color != nullptr ? *resumed.color : *resumed.depth;
+            r.vulkan_list()->renderArea = VkRect2D{{0, 0}, {whole.width, whole.height}};
+        }
         r.in_pass = true;
         data.pass_open = true;
         data.pass = resumed;

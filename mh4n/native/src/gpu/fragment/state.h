@@ -53,6 +53,11 @@ private:
     FragmentBlock block_{};
     Needs needs_{};
     bool first_ = true;
+    // A Prepare that failed after it stored a new key or wrote the block (its table upload: the draw is dropped) told
+    // nobody: the next Prepare reports the change, so the renderer's fragment serial moves on and the key's hash, its
+    // pipeline and the block are made from what the block holds now (render2 review).
+    bool owed_key_change_ = false;
+    bool owed_block_change_ = false;
     u64 key_extractions_ = 0;
     u64 draws_ = 0;
 };

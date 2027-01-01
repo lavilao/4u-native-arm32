@@ -36,9 +36,6 @@ public class ProfileZipActivity extends Activity {
     private static final String TAG = "MH4U";
     private static final int PICK = 1;
     private static final long MOST = 160L << 20;  // (a profile's .zip is far smaller: the runtime turns down past 128 MB)
-    private static final int WINE = Color.rgb(38, 18, 14), PANEL = Color.rgb(26, 12, 9), CREAM = Color.rgb(240, 228, 200);
-    private static final int GOLD = Color.rgb(226, 182, 92), BRONZE = Color.rgb(62, 38, 22), EDGE = Color.rgb(196, 150, 70);
-    private static final int ALERT = Color.rgb(255, 150, 120);
 
     private boolean es, in;
     private TextView status;
@@ -60,7 +57,7 @@ public class ProfileZipActivity extends Activity {
     private GradientDrawable plate(int fill) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setStroke(dp(2), EDGE);
+        d.setStroke(dp(2), Look.EDGE);
         d.setCornerRadius(dp(6));
         return d;
     }
@@ -69,10 +66,10 @@ public class ProfileZipActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(strong ? GOLD : CREAM);
+        b.setTextColor(strong ? Look.GOLD : Look.TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         if (strong) b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(plate(BRONZE));
+        Look.dress(b, 6);
         return b;
     }
 
@@ -96,9 +93,9 @@ public class ProfileZipActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(14), dp(24), dp(16));
-        box.setBackground(plate(WINE));
+        box.setBackground(plate(Look.PAGE));
         TextView title = text(in ? (es ? "IMPORTAR UN PERFIL" : "IMPORT A PROFILE") : (es ? "EXPORTAR UN PERFIL" : "EXPORT A PROFILE"),
-                20, GOLD, true);
+                20, Look.GOLD, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
         TextView body = text(in
@@ -106,11 +103,11 @@ public class ProfileZipActivity extends Activity {
                       : "Choose a .zip made with Export. It is copied into the app, and the profile goes into the slot you chose, with its pictures and combined buttons.")
                 : (es ? "Elige una carpeta y ahí se copia el .zip con el perfil, sus imágenes y sus botones combinados. Con Importar lo pones en otro espacio o en otro teléfono o PC."
                       : "Choose a folder and the .zip with the profile, its pictures and its combined buttons is copied there. Import puts it in another slot, or on another phone or PC."),
-                14, CREAM, false);
+                14, Look.TEXT, false);
         body.setPadding(0, dp(10), 0, dp(10));
         body.setLineSpacing(dp(1), 1);
         box.addView(body);
-        status = text("", 14, GOLD, true);
+        status = text("", 14, Look.GOLD, true);
         status.setGravity(Gravity.CENTER);
         box.addView(status);
 
@@ -128,7 +125,7 @@ public class ProfileZipActivity extends Activity {
         box.addView(row);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PANEL);
+        scroll.setBackgroundColor(Look.PANEL);
         scroll.setFillViewport(true);
         LinearLayout page = new LinearLayout(this);
         page.setGravity(Gravity.CENTER);
@@ -163,7 +160,7 @@ public class ProfileZipActivity extends Activity {
 
     private void say(String s, boolean bad) {
         status.setText(s);
-        status.setTextColor(bad ? ALERT : GOLD);
+        status.setTextColor(bad ? Look.ALERT : Look.GOLD);
     }
 
     @Override

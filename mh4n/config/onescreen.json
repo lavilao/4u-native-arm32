@@ -115,7 +115,14 @@
     "ui005_chat": 16
    }
   },
-  "ui500": {},
+  "ui500": {
+   "factor": 0.42,
+   "anchor": "top_left",
+   "offset": [
+    2,
+    2
+   ]
+  },
   "ui705": {
    "group_priority": {
     "ui705_nunoback": 32,
@@ -176,7 +183,11 @@
   },
   "ui404": {
    "factor": 0.72,
-   "anchor": "bottom_right"
+   "anchor": "bottom_right",
+   "offset": [
+    -76,
+    0
+   ]
   },
   "ui411": {
    "group_priority": {

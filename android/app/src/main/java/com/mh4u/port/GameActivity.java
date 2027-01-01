@@ -70,6 +70,11 @@ public class GameActivity extends SDLActivity {
             return;
         }
         Diag.install(this);  // (1.0.1: the versions seen, a Java crash's stack for Share log)
+        try {  // (1.2: the settings' Check now only in the official app, the one that can update itself: Updater)
+            if (Updater.official(this)) android.system.Os.setenv("MH_UPDATER", "1", true);
+        } catch (Exception e) {
+            Log.w(TAG, "updater: " + e);
+        }
         getExternalFilesDir(null);  // (makes the folder, so the native side and adb can find it)
         if (!entered) AppHome.ensure(this);  // (a test run started with adb: the app's folder checked, as the entry does)
         SaveFolder.applyPending(this);  // (Settings -> Save folder, before the game reads the save: done by the gate already)
@@ -105,11 +110,26 @@ public class GameActivity extends SDLActivity {
     protected void onStart() {
         super.onStart();
         if (second != null) second.setStarted(true);
+        // (1.2) back from the background: this device's mark in the save folder again, with a word when another device saved
+        // or opened the save meanwhile (onStop took it out: a phone closed from there leaves none)
+        SaveFolder.IO.execute(() -> {
+            int what = SaveFolder.back(this);
+            if (what != SaveFolder.BACK_FINE) runOnUiThread(() -> { backPending = what; if (hasWindowFocus()) backShow(); });
+        });
+    }
+
+    // (1.2) what SaveFolder.back found, shown once this window has the focus
+    private int backPending;
+    private void backShow() {
+        int what = backPending;
+        backPending = 0;
+        if (what != 0) SaveFolderActivity.backNotice(this, what);
     }
 
     @Override
     protected void onStop() {
         if (second != null) second.setStarted(false);
+        SaveFolder.IO.execute(() -> SaveFolder.away(this));  // (1.2: the save as it is, the mark out)
         super.onStop();
     }
 
@@ -191,6 +211,77 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         pickRefreshRate();
+        barsHandler.removeCallbacks(barsCheck);
+        barsHandler.postDelayed(barsCheck, BARS_CHECK_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        barsHandler.removeCallbacks(barsCheck);
+        SaveFolder.IO.execute(() -> SaveFolder.remember(this));  // (1.2: the save as this device leaves it)
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // (the notification shade, a dialog of the system's, a call's screen: back from it, the bars hidden again)
+        if (hasFocus) barsHandler.postDelayed(() -> hideBarsIfShown("the focus back"), 300);
+        if (hasFocus) backShow();  // (1.2: a word kept for the window's focus: the game's window may be made again on its way back)
+    }
+
+    // ---- (fix1208) the system bars hidden again after a notification
+    /**
+     * After a notification the status bar stayed over the game on some phones (an Infinix Note 30, XOS 13: a black band at
+     * the top, MH3U; the player saw it in the other ports too): SDL hides the bars once, and again 2 s after the old
+     * visibility listener says they came back, which those phones never call. Here they are hidden again when the window
+     * gets its focus back, and every BARS_CHECK_MS while it has it if the window's insets say a bar shows: from Android 11
+     * through the insets controller, a swipe from the edge showing them for a moment (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE),
+     * before with SDL's own immersive flags. Not in split screen or a window of its own (DeX, freeform): the bars belong to
+     * the system there.
+     */
+    static final long BARS_CHECK_MS = 3000;
+    private final android.os.Handler barsHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int barsTold;
+    private final Runnable barsCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (hasWindowFocus()) hideBarsIfShown("a check");
+            barsHandler.postDelayed(this, BARS_CHECK_MS);
+        }
+    };
+
+    private void hideBarsIfShown(String when) {
+        try {
+            if (!mFullscreenModeActive || isInMultiWindowMode() || !hasWindowFocus()) return;
+            View decor = getWindow().getDecorView();
+            boolean shown;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsets in = decor.getRootWindowInsets();
+                shown = in != null && (in.isVisible(android.view.WindowInsets.Type.statusBars())
+                                       || in.isVisible(android.view.WindowInsets.Type.navigationBars()));
+            } else {
+                int want = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+                shown = (decor.getSystemUiVisibility() & want) != want;
+            }
+            if (!shown) return;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController c = getWindow().getInsetsController();
+                if (c != null) {
+                    c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    c.hide(android.view.WindowInsets.Type.systemBars());
+                }
+            }
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.INVISIBLE);
+            if (barsTold < 5 && watching) {
+                barsTold++;
+                Diag.event("the system bars showed over the game (" + when + "): hidden again" + (barsTold == 5 ? " (no more of these lines)" : ""));
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "system bars: " + e);
+        }
     }
 
     /**
@@ -209,11 +300,10 @@ public class GameActivity extends SDLActivity {
         Log.i(TAG, "restart: PhoenixActivity, pid " + Process.myPid());
     }
 
-    /** Los carteles del programa (SDL_ShowMessageBox) con los colores de las ventanas del juego. */
+    /** Los carteles del programa (SDL_ShowMessageBox) con los colores de la app (Look: el violeta del ícono del MH4U). */
     @Override
     protected void messageboxCreateAndShow(Bundle args) {
-        final int wine = Color.rgb(38, 18, 14), cream = Color.rgb(240, 228, 200), gold = Color.rgb(226, 182, 92);
-        final int bronze = Color.rgb(62, 38, 22), edge = Color.rgb(196, 150, 70);
+        final int page = Look.PAGE, ink = Look.TEXT, gold = Look.GOLD, edge = Look.EDGE;
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCancelable(false);
@@ -227,7 +317,7 @@ public class GameActivity extends SDLActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(16), dp(24), dp(18));
         GradientDrawable plate = new GradientDrawable();
-        plate.setColor(wine);
+        plate.setColor(page);
         plate.setStroke(dp(2), edge);
         plate.setCornerRadius(dp(6));
         box.setBackground(plate);
@@ -246,7 +336,7 @@ public class GameActivity extends SDLActivity {
         box.addView(rule, ruleSize);
         TextView message = new TextView(this);
         message.setText(args.getString("message"));
-        message.setTextColor(cream);
+        message.setTextColor(ink);
         message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         message.setGravity(Gravity.CENTER);
         box.addView(message);
@@ -262,12 +352,8 @@ public class GameActivity extends SDLActivity {
             Button button = new Button(this);
             button.setText(texts[i]);
             button.setAllCaps(false);
-            button.setTextColor(cream);
-            GradientDrawable face = new GradientDrawable();
-            face.setColor(bronze);
-            face.setStroke(dp(2), edge);
-            face.setCornerRadius(dp(6));
-            button.setBackground(face);
+            button.setTextColor(ink);
+            Look.dress(button, 6);
             button.setOnClickListener(v -> {
                 messageboxSelection[0] = id;
                 dialog.dismiss();
@@ -375,6 +461,17 @@ public class GameActivity extends SDLActivity {
     public static void showShortcut() {
         SDLActivity activity = mSingleton;
         if (activity != null) activity.startActivity(new Intent(activity, ShortcutActivity.class));
+    }
+
+    /**
+     * (1.2) Settings -> System -> Check now (only shown in the official app: MH_UPDATER, onCreate): UpdateActivity asks
+     * GitHub now, over the game.
+     */
+    public static void showUpdater() {
+        SDLActivity activity = mSingleton;
+        if (activity != null)
+            activity.startActivity(new Intent(activity, UpdateActivity.class).putExtra(UpdateActivity.EXTRA_MODE, "manual")
+                                                                             .putExtra(UpdateActivity.EXTRA_IN_GAME, true));
     }
 
     /** Settings -> Save folder. */

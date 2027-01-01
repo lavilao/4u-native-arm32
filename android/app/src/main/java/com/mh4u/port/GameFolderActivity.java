@@ -51,9 +51,6 @@ public class GameFolderActivity extends Activity {
     static final String LIBRARY = "libmh4u_code_native.so";
     static final String ID = "libmh4u_code_native.id";  // (beside it: which version of the tools made it)
     private static final int PICK = 1, READ = 2, BUILD = 3;
-    private static final int WINE = Color.rgb(38, 18, 14), PANEL = Color.rgb(26, 12, 9), CREAM = Color.rgb(240, 228, 200);
-    private static final int GOLD = Color.rgb(226, 182, 92), BRONZE = Color.rgb(62, 38, 22), EDGE = Color.rgb(196, 150, 70);
-    private static final int ALERT = Color.rgb(255, 150, 120);
 
     private boolean es, change, waitingAccess;
     private TextView status;
@@ -220,10 +217,12 @@ public class GameFolderActivity extends Activity {
                         + "Créala de nuevo con la herramienta de esta versión y copia las dos a la carpeta."
                       : "This " + LIBRARY + " has no " + ID + " beside it: it was made with an older version of the tool. "
                         + "Make it again with this version's tool and copy both files to the folder.")
-                : (es ? "Esta " + LIBRARY + " es de otra versión de la app. Créala de nuevo con la herramienta de esta versión "
-                        + "y copia las dos (" + LIBRARY + " y " + ID + ") a la carpeta."
-                      : "This " + LIBRARY + " is from another version of the app. Make it again with this version's tool and "
-                        + "copy both files (" + LIBRARY + " and " + ID + ") to the folder.");
+                : (es ? "Esta " + LIBRARY + " es de otra versión de la app: pasa al actualizar, porque cada versión trae su propio "
+                        + "código del juego. Toca Crear en este teléfono para hacerla de nuevo (tu partida no se toca), o créala "
+                        + "en una PC con la herramienta de esta versión y copia las dos (" + LIBRARY + " y " + ID + ") a la carpeta."
+                      : "This " + LIBRARY + " is from another version of the app: it happens after an update, as each version "
+                        + "brings its own game code. Tap Build on this phone to make it again (your save isn't touched), or "
+                        + "make it on a PC with this version's tool and copy both files (" + LIBRARY + " and " + ID + ") to the folder.");
     }
 
     private boolean ready(File dir) {
@@ -258,11 +257,14 @@ public class GameFolderActivity extends Activity {
         // (a folder of the app's that another app made: given back, or the move to the private one. Its copies can take a
         // while, so on a thread of its own, over the plain wine screen the game starts from anyway)
         android.view.View plain = new android.view.View(this);
-        plain.setBackgroundColor(WINE);
+        plain.setBackgroundColor(Look.PAGE);
         setContentView(plain);
         // (the files' check and the mods' copy from the game folder too: a big mod there could hold the screen for long)
         new Thread(() -> {
             AppHome.ensure(this);
+            // (v11: the save backed up when due, and the logs copied, into the visible folder: SaveBackup, PublicFolder)
+            android.util.Log.i("MH4U", "save backup: " + SaveBackup.run(this));
+            PublicFolder.copyLogs(this);
             final boolean right = startReady();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -299,7 +301,7 @@ public class GameFolderActivity extends Activity {
             // verify says which, and offers to build the library on the phone)
             verify(chosen);
         } else if (chosen != null && !change) {
-            status.setTextColor(ALERT);
+            status.setTextColor(Look.ALERT);
             status.setText(hasAccess()
                     ? (es ? "Ya no se encuentran los archivos en " + chosen + ". Elige dónde están ahora." : "The files are no longer in " + chosen + ". Choose where they are now.")
                     : (es ? "El juego perdió el permiso para leer la carpeta. Vuelve a darlo." : "The game lost its permission to read the folder. Please give it again."));
@@ -330,7 +332,7 @@ public class GameFolderActivity extends Activity {
     private void proceed() {
         if (status == null) {
             android.view.View plain = new android.view.View(this);
-            plain.setBackgroundColor(WINE);
+            plain.setBackgroundColor(Look.PAGE);
             setContentView(plain);
         }
         String moved = AppHome.movedNotice(this);
@@ -367,7 +369,7 @@ public class GameFolderActivity extends Activity {
     private GradientDrawable plate(int fill, int r) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setStroke(dp(2), EDGE);
+        d.setStroke(dp(2), Look.EDGE);
         d.setCornerRadius(dp(r));
         return d;
     }
@@ -376,10 +378,10 @@ public class GameFolderActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(main ? GOLD : CREAM);
+        b.setTextColor(main ? Look.GOLD : Look.TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         if (main) b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(plate(BRONZE, 6));
+        Look.dress(b, 6);
         b.setPadding(dp(18), 0, dp(18), 0);
         return b;
     }
@@ -399,7 +401,7 @@ public class GameFolderActivity extends Activity {
             int at = b.length();
             b.append(lines[i]).append(i + 1 < lines.length ? "\n" : "");
             boolean folder = i == 0 || i == 4;
-            b.setSpan(new ForegroundColorSpan(folder ? GOLD : CREAM), at, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setSpan(new ForegroundColorSpan(folder ? Look.GOLD : Look.TEXT), at, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return b;
     }
@@ -411,12 +413,12 @@ public class GameFolderActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(pad * 2, pad, pad * 2, pad);
 
-        TextView title = text(es ? "ARCHIVOS DEL JUEGO" : "GAME FILES", 20, GOLD, true);
+        TextView title = text(es ? "ARCHIVOS DEL JUEGO" : "GAME FILES", 20, Look.GOLD, true);
         title.setGravity(Gravity.CENTER);
         page.addView(title);
         TextView intro = text(es ? "Elige la carpeta donde tienes tu copia del juego. Se lee desde ahí: no se copia nada."
                                  : "Choose the folder that holds your copy of the game. It is read from there: nothing is copied.",
-                14, CREAM, false);
+                14, Look.TEXT, false);
         intro.setGravity(Gravity.CENTER);
         intro.setPadding(0, dp(4), 0, dp(10));
         page.addView(intro);
@@ -426,9 +428,9 @@ public class GameFolderActivity extends Activity {
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.setBackground(plate(PANEL, 6));
+        left.setBackground(plate(Look.PANEL, 6));
         left.setPadding(pad, dp(10), pad, dp(10));
-        left.addView(text(es ? "LA CARPETA DEBE TENER ESTO" : "THE FOLDER MUST LOOK LIKE THIS", 13, GOLD, true));
+        left.addView(text(es ? "LA CARPETA DEBE TENER ESTO" : "THE FOLDER MUST LOOK LIKE THIS", 13, Look.GOLD, true));
         TextView tree = new TextView(this);
         tree.setText(tree());
         tree.setTypeface(Typeface.MONOSPACE);
@@ -440,7 +442,7 @@ public class GameFolderActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
         right.setPadding(dp(18), 0, 0, 0);
-        right.addView(text(es ? "QUÉ TIENE QUE SER CADA UNO" : "WHAT EACH ONE MUST BE", 13, GOLD, true));
+        right.addView(text(es ? "QUÉ TIENE QUE SER CADA UNO" : "WHAT EACH ONE MUST BE", 13, Look.GOLD, true));
         TextView notes = text(es
                 ? "• El juego y la actualización 1.3.0, de América, descifrados, de tu propia copia. Cualquier nombre.\n"
                   + "• " + LIBRARY + ": se crea una sola vez, en este teléfono (Crear en este teléfono) o en una PC con la herramienta de la guía.\n"
@@ -449,7 +451,7 @@ public class GameFolderActivity extends Activity {
                 : "• The game and its 1.3.0 update, USA, decrypted, from your own copy. Any names.\n"
                   + "• " + LIBRARY + ": made once, on this phone (Build on this phone) or on a PC with the guide's tool.\n"
                   + "• mods: optional, for example the single-screen mod.\n"
-                  + "• All in the same folder, about 4 GB. Choose that folder.", 14, CREAM, false);
+                  + "• All in the same folder, about 4 GB. Choose that folder.", 14, Look.TEXT, false);
         notes.setPadding(0, dp(6), 0, 0);
         notes.setLineSpacing(dp(2), 1);
         right.addView(notes);
@@ -460,10 +462,10 @@ public class GameFolderActivity extends Activity {
         scroll.addView(page);
         LinearLayout whole = new LinearLayout(this);
         whole.setOrientation(LinearLayout.VERTICAL);
-        whole.setBackgroundColor(WINE);
+        whole.setBackgroundColor(Look.PAGE);
         whole.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        status = text("", 14, GOLD, false);
+        status = text("", 14, Look.GOLD, false);
         status.setGravity(Gravity.CENTER);
         status.setPadding(pad * 2, dp(6), pad * 2, dp(6));
         whole.addView(status);
@@ -518,7 +520,7 @@ public class GameFolderActivity extends Activity {
             return;
         }
         waitingAccess = true;
-        status.setTextColor(GOLD);
+        status.setTextColor(Look.GOLD);
         status.setText(es ? "Activa el acceso a todos los archivos y vuelve. El juego solo lee esa carpeta: no cambia nada."
                           : "Turn on access to all files and come back. The game only reads that folder: it changes nothing.");
         try {
@@ -556,7 +558,7 @@ public class GameFolderActivity extends Activity {
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK);
         } catch (ActivityNotFoundException e) {
-            status.setTextColor(ALERT);
+            status.setTextColor(Look.ALERT);
             status.setText(es ? "Este dispositivo no tiene selector de carpetas." : "This device has no folder picker.");
         }
     }
@@ -585,6 +587,7 @@ public class GameFolderActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (Notices.onResult(code)) return;  // (1.2: UpdateActivity's Not now: on to the game)
         if (code == BUILD) {  // (back from BuilderActivity: a library made, or not; the folder is looked at again)
             builtSeen = BuilderService.job.started;
             if (buildFolder != null) verify(buildFolder);
@@ -593,7 +596,7 @@ public class GameFolderActivity extends Activity {
         if (code != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
         File dir = FolderBrowser.pathOf(data.getData());
         if (dir == null) {
-            status.setTextColor(ALERT);
+            status.setTextColor(Look.ALERT);
             status.setText(es ? "No se puede usar esa ubicación. Busca la carpeta en la memoria del teléfono o en la tarjeta SD."
                               : "That location can't be used. Find the folder in the phone's storage or on the SD card.");
             return;
@@ -604,10 +607,10 @@ public class GameFolderActivity extends Activity {
     // ---- is it the right thing? (a background thread)
     private void verify(File picked) {
         pick.setEnabled(false);
-        status.setTextColor(GOLD);
+        status.setTextColor(Look.GOLD);
         status.setText(es ? "Comprobando los archivos..." : "Checking the files...");
         new Thread(() -> {
-            String wrong = null;
+            String wrong = null, unusable = null;
             File[] c = contents(picked);
             if (c[0] == null && c[1] == null)
                 wrong = es ? "En " + picked.getName() + " no están el juego ni su actualización. Elige la carpeta que los tiene."
@@ -618,6 +621,8 @@ public class GameFolderActivity extends Activity {
             else if (c[1] == null)
                 wrong = es ? "Falta la actualización 1.3.0 (.cia, descifrada), al lado del juego."
                            : "The 1.3.0 update (.cia, decrypted) is missing, beside the game.";
+            else if ((unusable = dump.unusable(c[0])) != null || (unusable = dump.unusable(c[1])) != null)
+                wrong = unusable;  // (encrypted or cut short: said before a build of hours, fix1208)
             else if (c[2] == null)
                 wrong = es ? "Falta " + LIBRARY + " en esa carpeta. Créalo en este teléfono (Crear en este teléfono) o en una PC con la herramienta de la guía."
                            : LIBRARY + " is missing from that folder. Make it on this phone (Build on this phone) or on a PC with the guide's tool.";
@@ -627,7 +632,7 @@ public class GameFolderActivity extends Activity {
             else
                 wrong = libraryVersionProblem(c[2]);
             // (the game and its update are there, the library isn't usable: it can be made here)
-            final File buildable = wrong != null && c[0] != null && c[1] != null ? picked : null;
+            final File buildable = wrong != null && unusable == null && c[0] != null && c[1] != null ? picked : null;
             if (wrong == null) {
                 try {
                     dump.prepare(c[0], c[1], gameDir());
@@ -646,7 +651,7 @@ public class GameFolderActivity extends Activity {
                 buildHere.setVisibility(buildable != null ? android.view.View.VISIBLE : android.view.View.GONE);
                 if (buildable != null) buildHere.requestFocus();
                 if (problem != null) {
-                    status.setTextColor(ALERT);
+                    status.setTextColor(Look.ALERT);
                     status.setText(problem);
                 } else {
                     accept(picked);
@@ -922,7 +927,7 @@ public class GameFolderActivity extends Activity {
             try {
                 AppHome.write(savedFile(), dir.getAbsolutePath());
             } catch (Exception e2) {
-                status.setTextColor(ALERT);
+                status.setTextColor(Look.ALERT);
                 status.setText(es ? "No se pudo guardar la carpeta elegida: Android no deja que el juego escriba en " + home()
                                     + ". Comparte el registro desde Ajustes."
                                   : "The folder chosen couldn't be kept: Android won't let the game write in " + home()
@@ -932,7 +937,7 @@ public class GameFolderActivity extends Activity {
         }
         rejectedFile().delete();
         if (change) {
-            status.setTextColor(GOLD);
+            status.setTextColor(Look.GOLD);
             status.setText(es ? "Listo: se usará la próxima vez que abras el juego." : "Done: it will be used the next time you open the game.");
             pick.setEnabled(false);
             return;

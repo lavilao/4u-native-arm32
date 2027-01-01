@@ -326,13 +326,22 @@ void DropImport(Import& im) {
 
 // The renderer's GPU and driver are this GL context's (the first picture's UUIDs against GL's)
 bool SameDevice(const mh4n::present::Win32SharedMemory& m) {
-    if (glGetUnsignedBytei_vEXT == nullptr || glGetUnsignedBytevEXT == nullptr) return true;  // (can't tell: tried)
+    // (can't tell: tried; fix1208: said, a black window with sound has no other trace in the log; BlackCheck looks)
+    const char* cant = "[Info] App: the renderer's GPU and the window's OpenGL: can't be compared (%s): tried, and looked at "
+                       "(a window that stays black goes to the screens as pixels)\n";
+    if (glGetUnsignedBytei_vEXT == nullptr || glGetUnsignedBytevEXT == nullptr) {
+        std::fprintf(stderr, cant, "no UUIDs in this OpenGL");
+        return true;
+    }
     GLubyte device[16] = {}, driver[16] = {};
     while (glGetError() != GL_NO_ERROR) {
     }
     glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, device);
     glGetUnsignedBytevEXT(GL_DRIVER_UUID_EXT, driver);
-    if (glGetError() != GL_NO_ERROR) return true;
+    if (glGetError() != GL_NO_ERROR) {
+        std::fprintf(stderr, cant, "its UUIDs can't be read");
+        return true;
+    }
     const bool same = !std::memcmp(device, m.device_uuid, 16) && !std::memcmp(driver, m.driver_uuid, 16);
     std::fprintf(stderr, "[Info] App: the renderer's GPU and the window's OpenGL: %s\n",
                  same ? "the same device and driver" : "not the same (another GPU or driver): the screens come as pixels");
@@ -459,6 +468,58 @@ void NotePending(SharedScreenView& view, const std::shared_ptr<const SharedPictu
 bool Show(SharedScreenView& view, const std::shared_ptr<const SharedPicture>& picture,
           const mh4n::present::ImageRegion& region, bool newest);
 
+// (fix1208) A window black with the game's sound, its touch controls drawn (a laptop, MH4U for PC 1.0.2): the renderer's
+// buffers imported into the window's OpenGL with no error, and read as black there (another GPU's memory on a laptop with
+// two, the UUIDs not comparable). Every 5 s, for the first minute of shared screens, nine points of a shown screen are read
+// back; one that isn't black says the way works, and the checks end. A minute of only black on every screen shown (the
+// game shows its logos and the title within seconds): the screens come as pixels from then on, as they do where the
+// buffers can't be imported, and the log says why.
+constexpr Uint64 kBlackStepMs = 5000, kBlackGiveUpMs = 60000;
+Uint64 g_black_since = 0, g_black_next = 0;
+bool g_black_done = false;
+
+void BlackCheck(const Import& im, const mh4n::present::ImageRegion& region) {
+    if (g_black_done || g_refused || im.name == 0) return;
+    const Uint64 now = SDL_GetTicks();
+    if (g_black_since == 0) g_black_since = now, g_black_next = now + kBlackStepMs;
+    if (now < g_black_next) return;
+    g_black_next = now + kBlackStepMs;
+    Current(g_renderer);
+    GLint previous = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, im.name, 0);
+    const bool readable = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    bool lit = false;
+    for (int i = 0; readable && i < 9 && !lit; ++i) {
+        unsigned char px[4] = {};
+        const GLint x = static_cast<GLint>(region.x + region.width * (1 + i % 3) / 4);
+        const GLint y = static_cast<GLint>(region.y + region.height * (1 + i / 3) / 4);
+        glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        lit = (px[0] | px[1] | px[2]) != 0;
+    }
+    static const bool test_black = std::getenv("MH4U_TEST_SHARED_BLACK") != nullptr;  // (tests: the way that gives up)
+    if (test_black) lit = false;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previous));
+    glDeleteFramebuffers(1, &fbo);
+    while (glGetError() != GL_NO_ERROR) {
+    }
+    if (!readable || lit) {
+        g_black_done = true;
+        std::fprintf(stderr, "[Info] App: the renderer's buffers in the window: %s\n",
+                     lit ? "a picture seen (checked once)" : "can't be read back here: not checked");
+    } else if (now - g_black_since >= kBlackGiveUpMs) {
+        g_black_done = true;
+        std::fprintf(stderr, "[Warning] App: the renderer's buffers read black in the window's OpenGL for %llu s (on a laptop "
+                             "with two GPUs, most likely another GPU's memory): the screens come as pixels from now on; the "
+                             "option GPU chooses the renderer's GPU\n",
+                     static_cast<unsigned long long>(kBlackGiveUpMs / 1000));
+        RefuseShared();
+    }
+}
+
 // The newest pending picture that is finished, shown (with the older ones dropped)
 bool ShowFinishedPending(SharedScreenView& view) {
     for (int i = view.pending_count - 1; i >= 0; --i) {
@@ -490,6 +551,7 @@ bool Show(SharedScreenView& view, const std::shared_ptr<const SharedPicture>& pi
         if (!view.shown_shared) RefuseShared();
         return false;
     }
+    BlackCheck(*import, region);
     Retire(std::move(view.picture));
     import->shown = picture;
     view.picture = picture;
@@ -598,6 +660,7 @@ bool shared_screens_init(SDL_Renderer* renderer) {
     g_renderer = renderer;
     g_window = SDL_GetRenderWindow(renderer);
     g_available = g_refused = g_uuid_checked = false;
+    g_black_since = g_black_next = 0, g_black_done = false;
     g_refusals = 0;
     mh4n::present::SetSharedPicturesRefused(false);
     const char* name = SDL_GetRendererName(renderer);

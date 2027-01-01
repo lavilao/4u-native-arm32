@@ -1,6 +1,9 @@
 // MH4U for PC: the PC's own settings rows (settings_pc.h), included by settings_panel.cpp (Windows only): MHGU for PC's
 // same rows and words where it has them.
 void open_page(const std::string& id);  // (further down settings_panel.cpp)
+// (tests: pc_settings_test_page logs a page's rows; MENU_ENTRY names its entries by __LINE__, so this file's lines never
+// fall on settings_hunt_aids.inc's)
+std::vector<Row> page_rows(const std::string& id);
 }  // namespace
 
 void pc_draft_load(PcDraft& d) {
@@ -9,7 +12,7 @@ void pc_draft_load(PcDraft& d) {
     d.fullscreen_mode = app_setting("Display", "FullscreenMode");
     d.vsync = app_setting_bool("Graphics", "VSync", true);
     const std::string up = app_setting("Graphics", "Upscale", "smooth");
-    d.upscale = up == "sharp" ? 1 : up == "nearest" ? 2 : up == "fsr1" ? 3 : 0;  // (1.0.2: FSR 1 too, the Upscale filter)
+    d.upscale = up == "sharp" ? 1 : up == "nearest" ? 2 : up == "fsr1" ? 3 : up == "sgsr" ? 4 : 0;  // (1.0.2: FSR 1 too; v11: SGSR 1)
     const std::string stats = app_setting("Graphics", "PcStats", "");
     d.stats = stats == "full" ? 2 : stats == "basic" ? 1 : stats == "off" ? 0 : app_setting_bool("Graphics", "FpsCounter", false) ? 1 : 0;
     d.hud_anchor = game_option_get("hud_anchor", "whole");
@@ -21,13 +24,13 @@ void pc_draft_load(PcDraft& d) {
 
 void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     static const char* const kModes[] = {"borderless", "windowed", "fullscreen"};
-    static const char* const kUpscale[] = {"smooth", "sharp", "nearest", "fsr1"};
+    static const char* const kUpscale[] = {"smooth", "sharp", "nearest", "fsr1", "sgsr"};
     static const char* const kStats[] = {"off", "basic", "full"};
     app_setting_set("Display", "WindowMode", kModes[std::clamp(d.window_mode, 0, 2)]);
     if (d.window_mode != 1) app_setting_set("Display", "FullscreenKind", kModes[std::clamp(d.window_mode, 0, 2)]);
     app_setting_set("Display", "FullscreenMode", d.fullscreen_mode);
     app_setting_set("Graphics", "VSync", d.vsync ? "on" : "off");
-    app_setting_set("Graphics", "Upscale", kUpscale[std::clamp(d.upscale, 0, 3)]);
+    app_setting_set("Graphics", "Upscale", kUpscale[std::clamp(d.upscale, 0, 4)]);
     app_setting_set("Graphics", "PcStats", kStats[std::clamp(d.stats, 0, 2)]);
     app_setting_set("Graphics", "Gpu", d.gpu);
     app_setting_set("Colour", "HDR", d.hdr ? "on" : "off");
@@ -46,6 +49,12 @@ void pc_settings_test_page(const std::string& at) {
         if (id.compare(0, slash, page_ids[i]) == 0) first_page(i);
     if (slash != std::string::npos) open_page(id);
     if (hash != std::string::npos) focus(at.substr(hash + 1));
+    // (tests) the page's rows in the log, all of them (a screenshot shows the first ones): "[app] test rows <page>: ..."
+    for (const Row& row : page_rows(id)) {
+        const std::string value = row.toggle >= 0 ? (row.toggle ? "on" : "off") : row.value;
+        std::fprintf(stderr, "[app] test rows %s: %s%s%s%s%s\n", id.c_str(), row.header ? "## " : row.note ? "- " : "",
+                     row.title.c_str(), value.empty() ? "" : " = ", value.c_str(), row.enabled ? "" : " (greyed)");
+    }
 }
 void pc_settings_test_save() { s.save_request = true; }
 
@@ -148,6 +157,7 @@ void pc_rows_stats(std::vector<Row>& r) {
                           "Completo agrega una línea sobre la GPU (uso, frecuencia, memoria de video) y otra sobre la CPU "
                           "(el uso y la memoria del juego, la frecuencia del procesador). Windows no deja que un programa "
                           "lea la temperatura de la CPU.");
+    fps_size_row(r);  // (v11: its size, as MHGU's)
 }
 void pc_reset_stats() {
     s.draft.pc.stats = 0;

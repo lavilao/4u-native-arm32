@@ -93,6 +93,7 @@ enum Bind {
     BIND_CAM_RIGHT, BIND_A, BIND_B, BIND_X, BIND_Y, BIND_L, BIND_R, BIND_ZL, BIND_ZR, BIND_START, BIND_SELECT,
     BIND_DPAD_UP, BIND_DPAD_DOWN, BIND_DPAD_LEFT, BIND_DPAD_RIGHT, BIND_LSTICK, BIND_RSTICK, BIND_ITEM_LEFT,
     BIND_ITEM_RIGHT, BIND_COMBO1, BIND_COMBO15 = BIND_COMBO1 + 14,
+    BIND_ITEM_WHEEL,  // (1.2: held, the item wheel: item_wheel_ui.h)
 #ifndef __ANDROID__
     // (the PC's own, pc/pc_input.h: the list of the controls, the touch screen's item shortcuts - the quest's item
     // panel's four - and the town's four actions of its touch screen; the chat's key is [Controls] ChatKey, pc_net.h)
@@ -107,6 +108,7 @@ inline constexpr const char* kBindNames[BINDS] = {
     "RightStickClick", "ItemLeft", "ItemRight", "Combo1Key", "Combo2Key", "Combo3Key", "Combo4Key", "Combo5Key",
     "Combo6Key", "Combo7Key", "Combo8Key", "Combo9Key", "Combo10Key", "Combo11Key", "Combo12Key", "Combo13Key",
     "Combo14Key", "Combo15Key",
+    "ItemWheelKey",
 #ifndef __ANDROID__
     "ControlsList", "TouchItem1", "TouchItem2", "TouchItem3", "TouchItem4", "GuildCards", "Gestures", "Friends",
     "HuntersForHire",

@@ -76,3 +76,22 @@ TEST_CASE("nothing for an id that is no weapon") {
     CHECK(weapon_tree::Build(c, 0, {}, -1).nodes.empty());
     CHECK(weapon_tree::Build(c, 42, {}, -1).nodes.empty());
 }
+
+TEST_CASE("reveal (v11, weapon_tree_reveal): the whole line named, the weapons ahead marked, no ?") {
+    const weapon_tree::Class c = Sample();
+    std::vector<std::uint8_t> owned(9, 0);
+    owned[2] = 1;
+    const weapon_tree::View v = weapon_tree::Build(c, 2, owned, -1, true);
+    REQUIRE(v.nodes.size() == 7);  // Root, A, A+, A++, Two, B, B+ (not Lone: another line)
+    for (const weapon_tree::Node& n : v.nodes) CHECK((n.flags & weapon_tree::kNext) == 0);
+    CHECK(v.nodes[Find(v, 1)].flags == weapon_tree::kPast);
+    CHECK(v.nodes[Find(v, 2)].flags == (weapon_tree::kOwned | weapon_tree::kSelected));
+    CHECK(v.nodes[Find(v, 3)].flags == weapon_tree::kAhead);
+    CHECK(v.nodes[Find(v, 4)].flags == weapon_tree::kAhead);
+    CHECK(v.nodes[Find(v, 6)].flags == weapon_tree::kAhead);
+    CHECK(v.nodes[Find(v, 8)].parent == Find(v, 3));  // (from its first parent, once)
+    CHECK(Find(v, 7) < 0);
+    CHECK(weapon_tree::Text(c, v) == "Root\n  A [box] [smithy]\n    A+\n      A++\n      Two\n  B\n    B+\n");
+    // off: as before
+    CHECK(weapon_tree::Build(c, 2, owned, -1, false).nodes.size() == 4);
+}

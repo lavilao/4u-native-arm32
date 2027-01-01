@@ -127,51 +127,52 @@ void content_init(const std::string& user_dir) {
 
 const std::string& content_user_dir() { return g_user; }
 
-void content_add_port_cheats(const std::string& text) {
-    // (once per user folder: a marker beside the cheats file, so a test run's folder or another one gets its own)
+std::string content_take_port_cheats(const std::string& text) {
     const std::string marker = CheatsDir() + "/app_cheats_added.txt";
-    if (g_user.empty() || text.empty() || access(marker.c_str(), F_OK) == 0) return;
+    if (g_user.empty() || text.empty() || access(marker.c_str(), F_OK) != 0) return "";
     const std::string path = mh4n::cheats::CheatFilePath(g_user, content_title());
     std::string file;
     {
         std::ifstream in(path, std::ios::binary);
         file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    // the asset's blocks: each from its [Name] line to the next one (the asset has nothing before its first)
-    std::vector<std::pair<std::string, std::string>> blocks;
-    size_t at = text.find('[');
-    while (at != std::string::npos) {
-        size_t next = text.find("\n[", at);
-        next = next == std::string::npos ? text.size() : next + 1;
+    // the asset's [Name] lines, in order (the first: as Speed Eating; the second: drinks faster still)
+    std::vector<std::string> names;
+    for (size_t at = text.find('['); at != std::string::npos; at = text.find("\n[", at + 1)) {
+        if (text[at] == '\n') ++at;
         const size_t eol = text.find('\n', at);
-        blocks.emplace_back(text.substr(at, (eol == std::string::npos ? text.size() : eol) - at), text.substr(at, next - at));
-        at = next < text.size() ? next : std::string::npos;
-    }
-    std::string add;
-    int count = 0;
-    for (auto& [name, block] : blocks) {
-        std::string line = name;
+        std::string line = text.substr(at, (eol == std::string::npos ? text.size() : eol) - at);
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        if (file.find(line) != std::string::npos) continue;  // (already there, on or off)
-        while (!block.empty() && (block.back() == '\n' || block.back() == '\r')) block.pop_back();
-        add += block + "\n\n";
+        names.push_back(line);
+    }
+    std::string value;
+    int count = 0;
+    for (size_t i = 0; i < names.size(); i++) {
+        const size_t at = file.find(names[i]);
+        if (names[i].empty() || at == std::string::npos || (at > 0 && file[at - 1] != '\n')) continue;
+        const size_t next = file.find("\n[", at);
+        const size_t end = next == std::string::npos ? file.size() : next + 1;
+        if (file.substr(at, end - at).find("\n*citra_enabled") != std::string::npos) value = i == 0 && value.empty() ? "on" : "faster";
+        file.erase(at, end - at);
         count++;
     }
-    if (!add.empty()) {
-        mkdir(CheatsDir().c_str(), 0770);
-        std::ofstream out(path, std::ios::binary | std::ios::app);
-        if (!file.empty() && file.back() != '\n') out << "\n";
-        if (!file.empty()) out << "\n";
-        out << add;
-        if (!out) {
-            Log("the app's cheats: could not write %s", path.c_str());
-            return;
+    if (count > 0) {
+        while (!file.empty() && (file.back() == '\n' || file.back() == '\r' || file.back() == ' ')) file.pop_back();
+        if (file.empty()) {
+            unlink(path.c_str());
+        } else {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << file << "\n";
+            if (!out) {
+                Log("the app's cheats: could not write %s", path.c_str());
+                return "";
+            }
         }
     }
-    mkdir(CheatsDir().c_str(), 0770);
-    std::ofstream note(marker);
-    note << "The app's own cheats (faster eating and drinking) were added to this folder's cheats file once.\n";
-    Log("the app's cheats: %d added to %s, off", count, path.c_str());
+    unlink(marker.c_str());
+    Log("the app's cheats: %d taken out of %s (now the Comforts' Eat and drink faster)%s%s", count, path.c_str(),
+        value.empty() ? "" : ", the one that was on: eat_fast = ", value.c_str());
+    return value;
 }
 
 // ---- cheats ---------------------------------------------------------------------------------------------------

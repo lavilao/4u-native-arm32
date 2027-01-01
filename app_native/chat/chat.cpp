@@ -284,6 +284,7 @@ void load_locked() {
 
 // ---- lines
 void push_locked(Line l) {
+    if (g.port.shown) l.name = g.port.shown(l.name), l.text = g.port.shown(l.text);  // (1.2: Port::shown)
     l.serial = ++g.serial;
     if (!l.at) l.at = unix_now();
     std::deque<Line> &d = l.channel == FRIEND ? g.direct[l.peer] : g.chans[l.channel];
@@ -916,6 +917,31 @@ void mark_read(int channel, const std::string &peer) {
     else if (channel >= 0 && channel < 3) g.read[channel] = g.serial;
 }
 size_t max_text() { return MAX_TEXT; }
+void test_share(int channel, const std::string &game, int kind, const std::string &a, const std::string &b) {
+    std::lock_guard<std::mutex> l(g.mu);
+    Line ln;
+    ln.channel = channel, ln.from = std::string(64, 'e'), ln.name = "Tester", ln.game = game;
+    ln.share = kind, ln.share_a = a, ln.share_b = b;
+    push_locked(ln);
+}
+void test_shares(const char *spec) {
+    if (!spec || !*spec) return;
+    std::string all = spec;
+    for (size_t at = 0; at < all.size();) {
+        size_t end = all.find_first_of(";|", at);
+        if (end == std::string::npos) end = all.size();
+        std::vector<std::string> f;
+        std::string one = all.substr(at, end - at);
+        for (size_t i = 0; i <= one.size();) {
+            size_t c = one.find(',', i);
+            if (c == std::string::npos) c = one.size();
+            f.push_back(one.substr(i, c - i));
+            i = c + 1;
+        }
+        if (f.size() == 4) test_share(GLOBAL, f[0], atoi(f[1].c_str()), f[2], f[3]);
+        at = end + 1;
+    }
+}
 
 bool share(int channel, const std::string &peer, int kind, const std::string &a, const std::string &b, std::string *why) {
     std::string text;

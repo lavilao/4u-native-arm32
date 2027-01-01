@@ -8,7 +8,9 @@
 //     ./mh4u.ini in the current directory changes nothing. The hooks open the file through an ANSI
 //     std::string path (port/src/hooks.cpp is the port's file and is not edited), so on Windows a --user
 //     folder with a non-ASCII character is handed over as its 8.3 short name (ASCII by construction), or
-//     as kNoUserDir with a Warning when the volume has no short name for it (ResolveUserDir);
+//     as kNoUserDir with a Warning when the volume has no short name for it (ResolveUserDir); unless
+//     the program's ANSI code page is UTF-8 (MH4U.exe's manifest: activeCodePage), where the folder is
+//     handed over as it is;
 //   - the screen layout (top-screen rows and width, the overlay) is stored for the renderer (N2b);
 //   - network sync does nothing and the end-skip vote is always agreed: local only until N4.
 //
@@ -24,8 +26,10 @@
 // mutex all the same, since the renderer reads it from its own thread.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,6 +69,10 @@ inline constexpr const char* kNoUserDir = "<no --user folder>/";
 // which ResolveUserDir takes to mean that the system's ANSI paths are UTF-8 already (nothing to do).
 using ShortPathFunction = std::function<std::optional<std::string>(const std::string& folder)>;
 ShortPathFunction HostShortPathFunction();
+// The same for a given ANSI code page (HostShortPathFunction passes GetACP()): on Windows empty when it is
+// UTF-8 (65001: a manifest's activeCodePage, as MH4U.exe's, makes the program's narrow paths UTF-8, so the
+// hooks open the UTF-8 folder as it is), else GetShortPathNameW; elsewhere always empty.
+ShortPathFunction ShortPathFunctionFor(unsigned ansi_code_page);
 
 // The folder text the hooks get from UserDir(), for the --user folder `user_dir` (with its trailing
 // separator, or empty):
@@ -101,9 +109,19 @@ public:
     void NetSyncFrame() override;
     void VoteEndSkip(bool vote) override;
     bool EndSkipAgreed() override;
+    // The game's local wireless (mh4n/local_wireless.h) and the host's port messages (a room's Wi-Fi packets of type
+    // kHostMessageType, the latest of each sender kept by the room's listener).
+    int LocalWirelessRole() override;
+    void SendHostMessage(const std::vector<std::uint8_t>& data) override;
+    bool TakeHostMessage(std::vector<std::uint8_t>* data, std::uint32_t magic) override;
+    void TakePortMessages(std::vector<std::pair<std::array<std::uint8_t, 6>, std::vector<std::uint8_t>>>* out) override;
+    std::array<std::uint8_t, 6> LocalWirelessHost() override;
     // The file system's: fs::HasReadableGameDlc and fs::BackUpGameSave (services/fs/dlc_titles.h).
     bool DlcInstalled() override;
     std::string BackUpSave(const std::string& what, std::string* error) override;
+    // The kernel's own look-up of svcGetThreadId (kernel/svc.cpp), in place.
+    bool GuestThreadId(std::uint32_t handle, std::uint32_t* id) override;
+    bool Deterministic() override;
 
     // ---- what the renderer (N2b) reads -----------------------------------------------------------
     std::uint32_t TopScreenRows() const;      // 0 until the hooks set it
@@ -133,9 +151,22 @@ private:
     std::uint64_t layout_refreshes_ = 0;
     double refresh_hz_ = 0.0;
     bool end_skip_vote_ = false;
+    double end_skip_until_s_ = -1e9;              // a withdrawn vote is still told until then (netsync::kVoteLingerS)
+    std::string end_skip_pending_logged_ = "-";   // the consoles the log last said the end of the wait waits for
     // the net sync (netsync_native.h): the peers, the room's listener, and how far this game has run (the guest's thread)
     netsync::Peers netsync_;
     std::uint64_t netsync_listener_ = 0;
+    // the port messages: the newest of each sender (its room MAC address) and kind (the first 4 bytes), and whether it
+    // was taken; and all of them in order, for TakePortMessages (the last 256)
+    struct HostMessage {
+        std::vector<std::uint8_t> data;
+        bool taken = false;
+    };
+    std::mutex host_message_mutex_;  // (the room's thread writes, the guest's reads)
+    std::map<std::pair<std::array<std::uint8_t, 6>, std::uint32_t>, HostMessage> host_messages_;
+    std::deque<std::pair<std::array<std::uint8_t, 6>, std::vector<std::uint8_t>>> port_messages_;
+    std::uint64_t host_message_listener_ = 0;
+    void ListenForPortMessages();
     double netsync_run_ms_ = 0.0;
     double netsync_last_frame_s_ = -1.0, netsync_last_send_s_ = -1e9;
     void NetSyncSend(double now_s, const netsync::MacAddress& waiting_for);

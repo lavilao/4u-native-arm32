@@ -58,12 +58,17 @@ rhi::Result<FragmentState::Prepared> FragmentState::Prepare(const pica::PicaStat
     if (rings != nullptr) {
         rhi::Result<UploadSummary> uploaded = UploadTables(state, *rings, block_, dirty, features_);
         if (!uploaded.ok()) {
+            // (the key and the block are stored: the next Prepare tells the change, owed_key_change_)
+            owed_key_change_ = owed_key_change_ || out.key_changed;
+            owed_block_change_ = owed_block_change_ || out.key_changed || dirty.changed || first_;
             return rhi::Error{uploaded.error()};
         }
         out.tables_uploaded = uploaded->uploaded;
     }
 
-    out.block_changed = dirty.changed || first_;
+    out.key_changed = out.key_changed || owed_key_change_;
+    out.block_changed = dirty.changed || first_ || owed_block_change_;
+    owed_key_change_ = owed_block_change_ = false;
     first_ = false;
     return out;
 }

@@ -35,7 +35,7 @@
 //
 // FILES, in `<--pipeline-dir>` or else `<--user>/cache/pipelines/` (none without either; the folder is made when the user
 // folder exists): `keys.bin` (the list), `vertex.bin` (the vertex sources), `spirv.bin` (the SPIR-V),
-// `driver-<vendor>-<device>-<uuid>.bin` (the driver's blob). They are derived from the game and the machine: they stay in
+// `driver-<vendor>-<device>-<stamp>.bin` (the driver's blob, its stamp the driver's: another driver's is deleted). They are derived from the game and the machine: they stay in
 // the user folder, never in the repository or a package.
 //
 // OPTIONS (scopes `runner` and `capture-player`; each part can be turned off for an A/B measurement):

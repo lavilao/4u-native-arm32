@@ -9,6 +9,7 @@
 // replays the same way every run.
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,9 +45,13 @@ public:
     u32 Frame() const { return *frame_; }
 
 private:
+    void TakeLiveLines(double now_ms);  // (MH4N_INPUT_LIVE: script_input.cpp)
+
     Schedule::Plan plan_;
     Runtime* runtime_;
     u64 start_tick_;
+    long live_read_ = 0;
+    std::chrono::steady_clock::time_point live_next_{};
     std::shared_ptr<u32> frame_ = std::make_shared<u32>(0);
 };
 

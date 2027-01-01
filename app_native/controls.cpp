@@ -28,6 +28,7 @@
 #include "mh4n/host.h"
 #include "town.h"
 #include "weapon_tree_ui.h"
+#include "item_wheel_ui.h"
 #include "padmap.h"
 #include "settings_panel.h"
 #include "touch.h"
@@ -66,6 +67,7 @@ struct Settings {
     int r3 = R3_LOCKON;
     int town = TOWN_SELECT;
     int combo_pad[kCombos] = {};  // [Controls] Combo<n>Pad: kComboPadKeys' index (COMBO_PAD's button), 0 none
+    int wheel_pad = 0;            // (1.2) [Controls] ItemWheelPad: the item wheel's button, the same values
     Keybinds binds;               // [Keybinds]
     float mouse_sens = 1.0f;      // [Mouse] MouseSensitivity, 0.1 .. 10 (the MHGU port's)
 #ifndef __ANDROID__
@@ -125,6 +127,8 @@ void read_settings() {
         s.combo_pad[k] = controls_combo_pad_value(app_setting("Controls", ("Combo" + std::to_string(k + 1) + "Pad").c_str(), "None"));
         if (s.combo_pad[k]) pads += ", combined button " + std::to_string(k + 1) + " on " + controls_combo_pad_key(s.combo_pad[k]);
     }
+    s.wheel_pad = controls_combo_pad_value(app_setting("Controls", "ItemWheelPad", "None"));
+    if (s.wheel_pad) pads += ", the item wheel on " + controls_combo_pad_key(s.wheel_pad);
     s.binds = controls_read_binds();
     s.mouse_sens = std::clamp(std::strtof(app_setting("Mouse", "MouseSensitivity", "1.0").c_str(), nullptr), 0.1f, 10.0f);
     if (!(s.mouse_sens >= 0.1f)) s.mouse_sens = 1.0f;  // (not a number)
@@ -269,6 +273,22 @@ void input_report() {
         const char* nl = std::strchr(p, '\n');
         const int n = nl ? static_cast<int>(nl - p) : static_cast<int>(std::strlen(p));
         std::fprintf(stderr, "%.*s\n", n, p);
+        // (fix1208) a controller in its keyboard mode (GameActivity.inputReport, once a device): the player is told what to do
+        static const char kKeyboardMode[] = "[input] keyboard mode: device ";
+        if (n > static_cast<int>(sizeof kKeyboardMode) && !std::strncmp(p, kKeyboardMode, sizeof kKeyboardMode - 1)) {
+            const char* q1 = static_cast<const char*>(std::memchr(p, '"', n));
+            const char* q2 = q1 ? static_cast<const char*>(std::memchr(q1 + 1, '"', n - (q1 + 1 - p))) : nullptr;
+            const std::string who = q1 && q2 ? std::string(q1 + 1, q2) : std::string();
+            settings_panel_notice((who.empty() ? std::string("Your controller") : who) +
+                                      " sends a keyboard's keys: it is in its keyboard mode, and the game reads only some of "
+                                      "its buttons. Switch it to its controller (Android) mode, often a button held with "
+                                      "another (see its manual), or bind its keys in Controls, Keyboard and mouse, Keybinds.",
+                                  (who.empty() ? std::string("Tu mando") : who) +
+                                      " manda teclas de teclado: está en su modo teclado y el juego lee solo algunos de sus "
+                                      "botones. Pásalo a su modo mando (Android), en muchos un botón mantenido junto con otro "
+                                      "(mira su manual), o asigna sus teclas en Controles, Teclado y ratón, Asignación de teclas.",
+                                  14);
+        }
         p += n + (nl != nullptr);
     }
     if (t) env->ReleaseStringUTFChars(str, t);
@@ -288,6 +308,21 @@ bool name_is_pad(const char* name) {
     for (const char* k : not_pads)
         if (SDL_strcasestr(name, k)) return false;
     return true;
+}
+
+// (fix1208) A "... Consumer Control" device with a controller's sticks and its four face buttons is the controller itself:
+// a GamePadPlus V3 (1949:0402) presents itself so, and its player found no controller in the settings and the touch
+// controls over the game ("is not a controller for the touch controls"). The name decides only for the rest (the media
+// keys of a keyboard or a handheld have no sticks).
+bool counts_as_pad(SDL_Gamepad* g) {
+    const char* name = SDL_GetGamepadName(g);
+    if (name_is_pad(name)) return true;
+    if (!name || !SDL_strcasestr(name, "consumer control")) return false;
+    SDL_Joystick* j = SDL_GetGamepadJoystick(g);
+    return j && SDL_GetNumJoystickAxes(j) >= 2 && SDL_GamepadHasAxis(g, SDL_GAMEPAD_AXIS_LEFTX) &&
+           SDL_GamepadHasAxis(g, SDL_GAMEPAD_AXIS_LEFTY) && SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_SOUTH) &&
+           SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_EAST) && SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_WEST) &&
+           SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_NORTH);
 }
 
 Pad* find_pad(SDL_JoystickID id) {
@@ -329,7 +364,7 @@ void open_pad(SDL_JoystickID id) {
     }
     Pad p;
     p.pad = g, p.id = id, p.opened_ms = SDL_GetTicks();
-    p.real = name_is_pad(SDL_GetGamepadName(g)) || padmap_custom(id);
+    p.real = counts_as_pad(g) || padmap_custom(id);
     g_pads.push_back(p);
     if (!g_active) g_active = id;
     log_pad(id, g_active == id ? "controller in use" : "controller open too (a button pressed on it makes it the one in use)");
@@ -433,6 +468,18 @@ u32 button_bit(SDL_Gamepad* p, SDL_GamepadButton b) {
     }
 }
 
+// (1.2) The item wheel's controller button ([Controls] ItemWheelPad), with the wheel on: the wheel's, not the game's
+bool wheel_pad_button(SDL_GamepadButton b) {
+    return b != SDL_GAMEPAD_BUTTON_INVALID && g_set.wheel_pad && touch_item_wheel_on() && combo_pad_button(g_set.wheel_pad) == b;
+}
+bool wheel_pad_held(SDL_Gamepad* p) {
+    if (!p || !g_set.wheel_pad || !touch_item_wheel_on()) return false;
+    const int v = g_set.wheel_pad;
+    const SDL_GamepadButton cb = combo_pad_button(v);
+    if (cb != SDL_GAMEPAD_BUTTON_INVALID) return SDL_GetGamepadButton(p, cb);
+    SDL_Joystick* joy = SDL_GetGamepadJoystick(p);
+    return v >= kComboPadRaw && v < kComboPadRaw + kComboPadRaws && joy && SDL_GetJoystickButton(joy, v - kComboPadRaw);
+}
 u32 pad_held(SDL_Gamepad* p) {
     static const SDL_GamepadButton buttons[] = {
         SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST,      SDL_GAMEPAD_BUTTON_WEST,          SDL_GAMEPAD_BUTTON_NORTH,
@@ -441,7 +488,7 @@ u32 pad_held(SDL_Gamepad* p) {
         SDL_GAMEPAD_BUTTON_RIGHT_STICK};
     u32 b = 0;
     for (SDL_GamepadButton sb : buttons)
-        if (SDL_GetGamepadButton(p, sb) && !combo_bits(sb)) b |= button_bit(p, sb);  // (a combined button's: below)
+        if (SDL_GetGamepadButton(p, sb) && !combo_bits(sb) && !wheel_pad_button(sb)) b |= button_bit(p, sb);  // (a combined button's: below)
     SDL_Joystick* joy = SDL_GetGamepadJoystick(p);
     for (int k = 0; k < kCombos; k++) {
         const int v = g_set.combo_pad[k];
@@ -553,6 +600,24 @@ u32 code_bits(int code) {
 bool typing() {
     SDL_Window* w = SDL_GetKeyboardFocus();
     return w && SDL_TextInputActive(w);
+}
+
+// A key in the log (what a controller in its keyboard mode sends, Escape and Enter for B and A; the keybinds): never while
+// the keyboard types into a text (the chat, the settings' fields, the game's own text), and a letter, a digit, a sign or
+// the space bar never by its name, nor counted (fix1208: a log shared openly spelled out what the player wrote in the
+// chat, "App: key S down", one key at a time). The rest (Escape, Enter, the arrows, F1-F12, the modifiers, a controller's
+// keys without a name) by name, as before.
+bool text_key(SDL_Scancode sc) {
+    return (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_0) || (sc >= SDL_SCANCODE_SPACE && sc <= SDL_SCANCODE_SLASH) ||
+           (sc >= SDL_SCANCODE_KP_DIVIDE && sc <= SDL_SCANCODE_KP_PERIOD) || sc == SDL_SCANCODE_NONUSBACKSLASH ||
+           sc == SDL_SCANCODE_KP_EQUALS || sc == SDL_SCANCODE_KP_COMMA || sc == SDL_SCANCODE_KP_EQUALSAS400 ||
+           (sc >= SDL_SCANCODE_INTERNATIONAL1 && sc <= SDL_SCANCODE_LANG9) ||
+           (sc >= SDL_SCANCODE_KP_00 && sc <= SDL_SCANCODE_KP_HEXADECIMAL);
+}
+
+void log_key(SDL_Scancode sc, bool down) {
+    if (typing() || text_key(sc)) return;
+    std::fprintf(stderr, "[Info] App: key %s %s\n", SDL_GetScancodeName(sc), down ? "down" : "up");
 }
 
 u32 keys_held() {
@@ -879,6 +944,10 @@ bool mouse_event(const SDL_Event& e) {
         if (e.button.button >= 1 && e.button.button <= SDL_BUTTON_X2) g_mouse_held &= ~(1u << e.button.button);
         return g_mouse_captured;
     case SDL_EVENT_MOUSE_MOTION:
+        if (!g_mouse_captured && item_wheel_is_open()) {  // (1.2: the item wheel open by its key points with a free pointer too)
+            g_mouse_dx += e.motion.xrel, g_mouse_dy += e.motion.yrel;
+            return true;
+        }
         if (!g_mouse_captured) return false;
         g_mouse_dx += e.motion.xrel, g_mouse_dy += e.motion.yrel;
         return true;
@@ -1049,6 +1118,11 @@ int g_last_device = 1;  // (controls_last_device: 0 the mouse or a finger, 1 the
 #endif
 
 bool controls_event(const SDL_Event& e) {
+    // (1.2) the item wheel open (item_wheel_ui.h): the mouse's wheel turns its page, a click while its key is held picks,
+    // Esc and Back close it (the fingers are ui_event's)
+    if (item_wheel_is_open() && (e.type == SDL_EVENT_MOUSE_WHEEL || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                                 e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN) && item_wheel_event(e))
+        return true;
 #ifndef __ANDROID__
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > kTakeOver))
         g_last_device = 2;
@@ -1069,7 +1143,7 @@ bool controls_event(const SDL_Event& e) {
         return false;
     case SDL_EVENT_GAMEPAD_REMAPPED:  // (the player mapped it, or forgot the map: padmap.cpp)
         if (Pad* p = find_pad(e.gdevice.which)) {
-            p->real = name_is_pad(SDL_GetGamepadName(p->pad)) || padmap_custom(p->id);
+            p->real = counts_as_pad(p->pad) || padmap_custom(p->id);
             log_pad(p->id, "controller's map changed");
             if (any_button(p->pad)) g_remapped = p->id, imgui_pad();
         }
@@ -1116,6 +1190,7 @@ bool controls_event(const SDL_Event& e) {
             pressed(combo);
             return true;
         }
+        if (!ui_settings_open() && wheel_pad_button(b)) return true;  // (1.2: the item wheel's: item_wheel_input)
         if (chord(p->pad, b)) return true;
         // (1.0.2) in the Smithy, with a weapon shown, the right stick's click opens the weapon tree and closes it (no
         // lock-on in a town; weapon_tree_ui.h)
@@ -1166,8 +1241,7 @@ bool controls_event(const SDL_Event& e) {
         return false;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        if (!e.key.repeat)
-            std::fprintf(stderr, "[Info] App: key %s %s\n", SDL_GetScancodeName(e.key.scancode), e.key.down ? "down" : "up");
+        if (!e.key.repeat) log_key(e.key.scancode, e.key.down);
         // (Escape with the mouse captured lets it go, and is no B then)
         if (e.key.down && !e.key.repeat && e.key.scancode == SDL_SCANCODE_ESCAPE && g_mouse_captured) {
             mouse_let_go("Escape");
@@ -1380,6 +1454,13 @@ ControlsInput controls_input(std::uint32_t game_frame) {
         left = add(left, stick(pad, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY));
         right = add(right, stick(pad, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY));
     }
+    {  // (1.2) the item wheel (item_wheel_ui.h): its key or controller button held opens it, the mouse or the right stick
+        // points, letting go picks; while it is open L, R, B and the d-pad's sides are its own. And the item picked used
+        const bool key = touch_item_wheel_on() && bind_held(BIND_ITEM_WHEEL), padb = wheel_pad_held(pad);
+        std::uint32_t wb = out.buttons;
+        item_wheel_input(key || padb, key && !padb, &wb, &right.x, &right.y, &g_mouse_dx, &g_mouse_dy);
+        out.buttons = wb & 0xfff;
+    }
     out.circle_x = units(left.x), out.circle_y = units(left.y);
     // the right stick: the port's camera turn while the game's camera takes it (a smooth turn by the tilt, with or
     // without the Circle Pad Pro), else the C-stick
@@ -1495,6 +1576,7 @@ Keybinds controls_default_binds() {
         for (int c : keys) b.keys[i][k++] = c;
     };
     set(BIND_MOVE_UP, {SDL_SCANCODE_W}), set(BIND_MOVE_DOWN, {SDL_SCANCODE_S});
+    set(BIND_ITEM_WHEEL, {SDL_SCANCODE_G});  // (1.2: held, the item wheel; it does nothing while it is off)
     set(BIND_MOVE_LEFT, {SDL_SCANCODE_A}), set(BIND_MOVE_RIGHT, {SDL_SCANCODE_D});
     set(BIND_WALK, {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT});
     set(BIND_CAM_UP, {SDL_SCANCODE_I}), set(BIND_CAM_DOWN, {SDL_SCANCODE_K});

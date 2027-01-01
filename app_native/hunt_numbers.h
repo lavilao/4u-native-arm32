@@ -13,6 +13,12 @@ struct HuntNumberDrawn {
     float x = 0, y = 0, size = 0, alpha = 0;
     int value = 0;
     int hits = 1;
+    // (1.2, By hit) the element's part (value is then the rest), what the hit was (mh4n's HuntAids kHit*), a critical
+    // (1) or feeble (-1) hit, the element (1 fire ... 5 dragon)
+    int elem = 0;
+    std::uint8_t kind = 0;
+    std::int8_t crit = 0;
+    std::uint8_t element = 0;
 };
 
 // The numbers' styles (1.0.2, [Graphics] DamageNumberStyle, the port's own looks): Classic as they came; Outlined, a

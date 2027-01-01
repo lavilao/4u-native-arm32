@@ -65,8 +65,21 @@ private:
 
 } // namespace
 
+// The guest thread a host thread switched into last, of any host thread (fix1208, the log of a game that stood still: a
+// Moto G9's minute at 0 frames with the game's thread at 99 %). Read only by mh4n_guest_last_call, from another thread,
+// for the log; its RCtx's LR is that of the last call boundary, so a loop that calls nothing shows its last call.
+std::atomic<const u32*> g_last_regs{nullptr};
+std::atomic<u32> g_last_thread{0};
+
 void SetFaultContext(const void* rctx, u32 thread_id) {
     t_context = {static_cast<const u32*>(rctx), thread_id};
+    g_last_regs.store(static_cast<const u32*>(rctx), std::memory_order_relaxed);
+    g_last_thread.store(thread_id, std::memory_order_relaxed);
+}
+
+void ForgetFaultContext(const void* rctx) {
+    const u32* expected = static_cast<const u32*>(rctx);
+    g_last_regs.compare_exchange_strong(expected, nullptr);
 }
 
 void ClearFaultContext() {
@@ -160,3 +173,12 @@ bool HandleFault(std::uintptr_t host_addr, FaultAccess access) {
 }
 
 } // namespace mh4n::fault
+
+// (the app's minute line when no frame came: where the game's guest thread is, its LR at the last call boundary)
+extern "C" int mh4n_guest_last_call(unsigned* lr, unsigned* thread_id) {
+    const mh4n::u32* regs = mh4n::g_last_regs.load(std::memory_order_relaxed);
+    if (regs == nullptr) return 0;
+    *lr = static_cast<const volatile mh4n::u32*>(regs)[14];
+    *thread_id = mh4n::g_last_thread.load(std::memory_order_relaxed);
+    return 1;
+}

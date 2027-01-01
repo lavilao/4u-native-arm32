@@ -134,19 +134,51 @@ TEST_CASE("game data that isn't for this console, and broadcasts, don't make a s
     CHECK(all.Compute(1000.0, 0.1, false, nullptr).lead == doctest::Approx(1000.0));
 }
 
-TEST_CASE("off: nothing is kept, nothing is waited for") {
+TEST_CASE("off: nothing is waited for, the peers are kept for the end of the wait's votes") {
     Peers p;
     p.Configure(Port::NetSyncMode::Off, 200.0);
     p.SetSelf(kSelf);
     p.OnReport(kPeer, At(0.0), 0.0);
     p.OnData(kPeer, kSelf);
     p.Compute(0.0, 0.0, false, nullptr);
-    CHECK(p.Compute(5000.0, 1.0, false, nullptr).lead == 0.0);
-    CHECK(p.Syncing() == 0);
+    CHECK(p.Compute(1000.0, 0.5, false, nullptr).lead == 0.0);  // (1000 ms ahead: waited for when on)
+    CHECK(p.Syncing() == 1);
+    CHECK(p.PendingEndSkip().size() == 1);  // (a port console that plays with this one and hasn't asked)
     // its own reports are not a peer's
     Peers q;
     Together(q);
     q.OnReport(kSelf, At(0.0), 0.0);
     q.Compute(0.0, 0.0, false, nullptr);
     CHECK(q.Syncing() == 1);
+}
+
+TEST_CASE("the end of the wait: every port console this one plays with has to ask") {
+    Peers p;
+    Together(p);
+    CHECK(p.PendingEndSkip().empty());  // (no peer yet)
+    Report r = At(0.0);
+    r.version = 2;
+    p.OnReport(kPeer, r, 0.0);
+    p.OnData(kPeer, kSelf);
+    p.Compute(0.0, 0.0, false, nullptr);
+    REQUIRE(p.PendingEndSkip().size() == 1);
+    r.flags = netsync::kFlagEndSkip;
+    p.OnReport(kPeer, r, 0.1);
+    CHECK(p.PendingEndSkip().empty());
+    // a console of version 1 can't vote: it is not waited for
+    Peers q;
+    Together(q);
+    Report old = At(0.0);
+    old.version = 1;
+    q.OnReport(kPeer, old, 0.0);
+    q.OnData(kPeer, kSelf);
+    q.Compute(0.0, 0.0, false, nullptr);
+    CHECK(q.PendingEndSkip().empty());
+    // nor is one that plays with others (no game data to this one)
+    Peers o;
+    o.Configure(Port::NetSyncMode::Session, 200.0);
+    o.SetSelf(kSelf);
+    o.OnReport(kPeer, At(0.0), 0.0);
+    o.Compute(0.0, 0.0, false, nullptr);
+    CHECK(o.PendingEndSkip().empty());
 }

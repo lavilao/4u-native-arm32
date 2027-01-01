@@ -1,5 +1,6 @@
 // MH4U for PC: the PC's own controls (pc_input.h).
 #include "pc_input.h"
+#include "../app_palette.h"
 
 #include <algorithm>
 #include <cctype>
@@ -195,9 +196,10 @@ std::vector<Line> other_lines() {
     return v;
 }
 
-const ImU32 kPlate = IM_COL32(50, 25, 24, 246), kBand = IM_COL32(74, 34, 31, 255), kEdge = IM_COL32(112, 76, 34, 255),
-            kGold = IM_COL32(222, 186, 96, 255), kGlow = IM_COL32(255, 214, 92, 255), kInk = IM_COL32(244, 232, 200, 255),
-            kDim = IM_COL32(204, 186, 160, 255), kRed = IM_COL32(176, 34, 30, 255), kGreen = IM_COL32(80, 142, 54, 255);
+// (the MH4U's dusk violet, app_palette.h, by the old names: kRed and kGreen a window's two rules)
+const ImU32 kPlate = pal::alpha(pal::PANEL, 246), kBand = pal::BAND, kEdge = pal::RIM,
+            kGold = pal::GOLD, kGlow = pal::GLOW, kInk = pal::INK,
+            kDim = pal::INK_DIM, kRed = pal::RULE_OUT, kGreen = pal::RULE_IN;
 
 // One column's lines from (x, y), `w` wide: their height (nothing drawn with dl null)
 float column(ImDrawList* dl, ImFont* font, float fs, float x, float y, float w, const std::vector<Line>& lines) {

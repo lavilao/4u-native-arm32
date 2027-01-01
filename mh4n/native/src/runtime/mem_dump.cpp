@@ -3,7 +3,11 @@
 // as the reference runner's --dump: memory diffed between frames where the game's state differs (a
 // menu open and closed, the weapon out and away) tells where the game keeps that state
 // (docs/research/game-state.md). Pages that are not mapped are written as zeros.
+// MH4N_DUMP_LIVE=<file> (research: a session driven by hand): each "ADDR:SIZE" line (hex address, size) appended to
+// the file while the game runs is such a dump at the next game frame that looks (every 15 frames), written as
+// mem_live<n>_f<N>_<addr>.bin.
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -60,10 +64,45 @@ public:
                 Write(r);
             }
         }
+        if (!live_.empty() && frame % 15 == 0) TakeLive(frame);
     }
 
+    void SetLive(std::string path) { live_ = std::move(path); }
+
 private:
-    void Write(const DumpRequest& r) {
+    void TakeLive(u32 frame) {
+        std::FILE* f = std::fopen(live_.c_str(), "rb");
+        if (f == nullptr) return;
+        std::fseek(f, 0, SEEK_END);
+        const long size = std::ftell(f);
+        std::string text;
+        if (size > live_read_) {
+            text.resize(static_cast<size_t>(size - live_read_));
+            std::fseek(f, live_read_, SEEK_SET);
+            text.resize(std::fread(text.data(), 1, text.size(), f));
+        }
+        std::fclose(f);
+        const size_t end = text.rfind('\n');
+        if (end == std::string::npos) return;
+        live_read_ += static_cast<long>(end + 1);
+        size_t start = 0;
+        while (start <= end) {
+            const size_t stop = text.find('\n', start);
+            const std::string line = text.substr(start, stop - start);
+            start = stop + 1;
+            const auto colon = line.find(':');
+            if (colon == std::string::npos) continue;
+            DumpRequest r{};
+            r.frame = frame;
+            r.address = static_cast<u32>(std::strtoul(line.c_str(), nullptr, 16));
+            r.size = static_cast<u32>(std::strtoul(line.c_str() + colon + 1, nullptr, 0));
+            if (r.size == 0 || r.size > 0x4000000) continue;
+            Write(r, fmt::format("mem_live{}_f{}_{:08x}.bin", ++live_count_, frame, r.address));
+        }
+    }
+
+    void Write(const DumpRequest& r) { Write(r, fmt::format("mem_f{}_{:08x}.bin", r.frame, r.address)); }
+    void Write(const DumpRequest& r, const std::string& name) {
         std::vector<u8> bytes(r.size, 0);
         const GuestMemory& memory = rt_.Memory();
         u32 mapped = 0;
@@ -75,7 +114,6 @@ private:
             }
             off += chunk;
         }
-        const std::string name = fmt::format("mem_f{}_{:08x}.bin", r.frame, r.address);
         std::ofstream out(dir_ / utf8::PathFromUtf8(name), std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         MH4N_LOG(Info, kLog, "dump: {} ({} of {} bytes mapped)", name, mapped, r.size);
@@ -84,6 +122,9 @@ private:
     Runtime& rt_;
     std::vector<DumpRequest> requests_;
     std::filesystem::path dir_;
+    std::string live_;  // MH4N_DUMP_LIVE's file
+    long live_read_ = 0;
+    u32 live_count_ = 0;
 };
 
 void StartDumps(Runtime& rt) {
@@ -98,13 +139,15 @@ void StartDumps(Runtime& rt) {
         }
         requests.push_back(r);
     }
-    if (requests.empty()) {
+    const char* live = std::getenv("MH4N_DUMP_LIVE");
+    if (requests.empty() && (live == nullptr || *live == 0)) {
         return;
     }
     std::filesystem::path dir = utf8::PathFromUtf8(options.GetString("--dump-dir", options.GetString("--shots", ".")));
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     auto dumper = std::make_shared<MemDumper>(rt, std::move(requests), dir);
+    if (live != nullptr && *live != 0) dumper->SetLive(live);
     MemDumper* const raw = dumper.get();
     rt.OnFrame([raw](u32 frame, u64) { raw->OnFrame(frame); });
     rt.Own(dumper);

@@ -1,16 +1,17 @@
 // The controller's glyphs in the settings panel's guide strip (settings_panel.cpp), drawn as vectors in the touch
-// controls' style (touch.cpp): a dark disc with a bronze rim and the 3DS's letter in cream, the shoulders as small
+// controls' style (touch.cpp, app_palette.h): a dark disc with a lilac rim and the 3DS's letter in white, the shoulders as small
 // tabs, the D-pad as a cross. No fonts but the panel's, no textures.
 #pragma once
 #include "imgui.h"
+#include "app_palette.h"
 
 namespace SettingsIcons {
 
 enum { A, B, X, Y, L, R, Dpad };
 
 struct Ink {
-    ImU32 plate = IM_COL32(28, 20, 15, 240), rim = IM_COL32(112, 76, 34, 255), rule = IM_COL32(222, 186, 96, 255),
-          letter = IM_COL32(244, 232, 200, 255);
+    ImU32 plate = pal::alpha(pal::PLATE, 240), rim = pal::RIM, rule = pal::GOLD,
+          letter = pal::INK;
 };
 
 // `size`: the glyph's height; returns its width

@@ -17,6 +17,9 @@
 // to kStepCapMs: a frame that stalled for a second counts 50 ms, and a wait here counts nothing. While a console waits,
 // its game clock is held (GameClock::Hold) so that its game doesn't see the time jump when the wait ends.
 //
+// With the option off a console still reports and keeps its peers (it waits for none): the end of the wait after a quest
+// (skip_end) is cut only once every port console it plays with has asked, and the reports carry that vote.
+//
 // This header is the bookkeeping alone (no room, no clock: the tests drive it with their own times); the platform
 // (platform_native.cpp) sends and receives the packets and waits.
 #pragma once
@@ -45,6 +48,9 @@ constexpr double kPeerTimeoutS = 6.0;          // a peer silent this long is lef
 constexpr double kMaxWaitS = 8.0;              // then the leads count again from zero
 constexpr double kDefaultSlackMs = 200.0;
 constexpr double kStepCapMs = 50.0;            // one frame counts at most this much of the game's run
+constexpr double kVoteLingerS = 2.0;           // a vote to end the wait is still told this long after it is withdrawn:
+                                               // the wait ends (and the vote with it) the moment the last console asks,
+                                               // and the others must still hear that this one had asked
 
 struct Report {
     std::uint32_t version = 0;
@@ -98,6 +104,10 @@ public:
     Ahead Compute(double own_ms, double now_s, bool restart, std::vector<std::string>* log);
     /// How many peers it keeps together with now (for the tests and the log).
     int Syncing() const;
+    /// The port consoles this one plays with that haven't asked to end the wait after a quest (those that can vote:
+    /// version 2 reports), as the Azahar build's PendingPeers. Kept in every mode, also off: the end of the wait waits
+    /// for every console's vote whether or not this one waits for a console that stalls.
+    std::vector<MacAddress> PendingEndSkip() const;
 
 private:
     struct Peer {
@@ -108,6 +118,8 @@ private:
         std::uint64_t data_packets = 0, data_seen = 0;
         double data_at_ms = -1e18;
         bool syncing = false;
+        std::uint32_t version = 0;  // of its reports: 1 can't vote on the end of the wait
+        bool end_skip = false;      // its player asks to end the wait after a quest
         Lead lead;
     };
     mutable std::mutex mutex_;

@@ -74,6 +74,7 @@ struct Image::Impl {
     // Record-time state, touched only by the owning thread.
     bool dirty = false;                       // the GPU wrote it since the last visibility barrier
     Recorder::Impl* open_pass_in = nullptr;   // the recorder whose open pass has this image as an attachment
+    u64 touched_mark = 0;                     // (render2) the RecorderTargetsData::mark of the last recorder that touched it
 
     std::shared_ptr<Image> feedback_twin;     // made once by FeedbackCopy and kept
 };
@@ -105,6 +106,13 @@ struct RecorderTargetsData {
     bool pass_open = false;
     TargetPass pass;
     std::vector<TouchedImage> touched;
+    // (render2) this recorder's own number: an image whose touched_mark is this one is in `touched` (Acquire looked
+    // for it there at every use, every image sampled by every draw against every image touched so far)
+    u64 mark = NextMark();
+    static u64 NextMark() {
+        static std::atomic<u64> next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
     std::vector<std::shared_ptr<Buffer>> staging;  // kept until the recorder's submission has passed
 };
 

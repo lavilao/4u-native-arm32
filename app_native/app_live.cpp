@@ -46,6 +46,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_mh4u_port_GameActivity_nativeMemoryLo
 void app_live_start() {
     app_live_reverb(app_setting_bool("Audio", "Reverb", true));
     app_live_shadows(app_setting_bool("Graphics", "Shadows", true));
+    app_live_mipmaps(app_setting_bool("Graphics", "Mipmaps", true));
     app_live_ps1(app_setting_bool("Graphics", "Ps1Filter", false),
                  app_low_end_level(app_setting("Graphics", "LowEnd", "off")) == LOW_END_BRICK);
     app_live_text_outline(app_setting_bool("Graphics", "TextOutline", false));
@@ -69,6 +70,12 @@ void app_live_reverb(bool on) {
 void app_live_shadows(bool on) {
     mh4n::gpu::native::SetShadows(on);
     std::fprintf(stderr, "[Info] App: shadows %s\n", on ? "on" : "off");
+}
+
+// [Graphics] Mipmaps: the textures' own smaller levels (mh4n gpu/native SetMipmaps; MH4N_MIPMAPS in launch.txt's env= over it)
+void app_live_mipmaps(bool on) {
+    mh4n::gpu::native::SetMipmaps(on);
+    std::fprintf(stderr, "[Info] App: mipmaps %s\n", on ? "on" : "off");
 }
 
 void app_live_ps1(bool filter, bool brick) {

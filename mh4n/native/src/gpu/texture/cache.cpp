@@ -1,6 +1,7 @@
 #include "gpu/texture/cache.h"
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 
 // XXH3 is vendored (native/third_party/xxhash, BSD-2-Clause) and used only here, as the cache's
@@ -10,6 +11,7 @@
 
 #include "gpu/texture/decode.h"
 #include "mh4n/log.h"
+#include "mh4n/render2.h"
 
 namespace mh4n::gpu::texture {
 
@@ -74,10 +76,43 @@ void TextureCache::SetPixels(CachedTexture& texture, std::vector<u8>&& rgba8) {
     texture.decoded_frame = frame_;
 }
 
+std::map<CacheKey, CachedTexture>::iterator TextureCache::Find(const CacheKey& key) {
+    static const bool on = Render2On("MH4N_RECENT_TEXTURES");  // (render2; 0: the map searched every time)
+    if (!on) return entries_.find(key);
+    for (size_t i = 0; i < recent_.size(); ++i) {
+        if (recent_[i].gen == erase_gen_ && recent_[i].key == key) {
+            const Recent hit = recent_[i];
+            for (size_t j = i; j > 0; --j) recent_[j] = recent_[j - 1];
+            recent_[0] = hit;
+            return hit.it;
+        }
+    }
+    const auto it = entries_.find(key);
+    if (it != entries_.end()) {
+        for (size_t j = recent_.size() - 1; j > 0; --j) recent_[j] = recent_[j - 1];
+        recent_[0] = Recent{key, it, erase_gen_};
+    }
+    return it;
+}
+
 void TextureCache::Forget(std::map<CacheKey, CachedTexture>::iterator it) {
+    ++erase_gen_;  // (render2: Find's recent entries let go)
     pixel_bytes_ -= it->second.rgba8.size();
     entries_.erase(it);
 }
+
+namespace {
+// (render2) The time of what follows it in its scope, added to `into` (CacheStats::work_ns): only the lookups that read
+// memory are timed, a hit reads no clock (the renderer timed every lookup, twice a texture a draw).
+struct WorkTimer {
+    u64& into;
+    std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+    ~WorkTimer() {
+        into += static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+    }
+};
+}  // namespace
 
 const CachedTexture* TextureCache::Get(const CacheKey& key) {
     if (!IsValidSize(key.width, key.height) || !IsValidFormat(static_cast<u32>(key.format))) {
@@ -86,9 +121,10 @@ const CachedTexture* TextureCache::Get(const CacheKey& key) {
     }
     const std::size_t bytes = EncodedBytes(key.format, key.width, key.height);
 
-    auto it = entries_.find(key);
+    auto it = Find(key);
     bool checked_now = false;  // (verify mode: whether a stale hit is one the spot check missed just now)
     if (it != entries_.end() && !it->second.maybe_changed && config_.spot_check && it->second.spot_frame != frame_) {
+        const WorkTimer timer{stats_.work_ns};
         CachedTexture& texture = it->second;
         texture.spot_frame = frame_;
         checked_now = true;
@@ -138,6 +174,7 @@ const CachedTexture* TextureCache::Get(const CacheKey& key) {
         return &it->second;
     }
 
+    const WorkTimer timer{stats_.work_ns};
     const u8* memory = host_.PhysicalPointer(key.paddr, static_cast<u32>(bytes));
     if (memory == nullptr) {
         ++stats_.failures;

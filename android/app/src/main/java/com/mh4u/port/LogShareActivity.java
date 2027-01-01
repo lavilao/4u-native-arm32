@@ -45,8 +45,6 @@ import java.util.Locale;
 public class LogShareActivity extends Activity {
     static final String EXTRA_CRASH = "crash";
     private static final String TAG = "MH4U";
-    private static final int WINE = Color.rgb(38, 18, 14), PANEL = Color.rgb(26, 12, 9), CREAM = Color.rgb(240, 228, 200);
-    private static final int GOLD = Color.rgb(226, 182, 92), BRONZE = Color.rgb(62, 38, 22), EDGE = Color.rgb(196, 150, 70);
     private static final int MAX_LOG = 2 << 20;  // (the end of each log: a debug session's can be large)
 
     private boolean es;
@@ -71,7 +69,7 @@ public class LogShareActivity extends Activity {
     private GradientDrawable plate(int fill) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);
-        g.setStroke(dp(2), EDGE);
+        g.setStroke(dp(2), Look.EDGE);
         g.setCornerRadius(dp(6));
         return g;
     }
@@ -80,9 +78,9 @@ public class LogShareActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(strong ? GOLD : CREAM);
+        b.setTextColor(strong ? Look.GOLD : Look.TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        b.setBackground(plate(BRONZE));
+        Look.dress(b, 6);
         return b;
     }
 
@@ -100,9 +98,9 @@ public class LogShareActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(16), dp(24), dp(18));
-        box.setBackground(plate(WINE));
+        box.setBackground(plate(Look.PAGE));
         box.addView(text(crash ? (es ? "El juego se cerró por un error" : "The game stopped because of an error")
-                               : (es ? "Compartir registro" : "Share log"), 19, GOLD, true));
+                               : (es ? "Compartir registro" : "Share log"), 19, Look.GOLD, true));
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                                       LinearLayout.LayoutParams.WRAP_CONTENT);
         gap.setMargins(0, dp(12), 0, 0);
@@ -116,7 +114,7 @@ public class LogShareActivity extends Activity {
                               + "settings and mods, and the last sessions. You can send it to whoever is helping you: the "
                               + "list of apps opens and you choose where it goes. Your save, accounts, e-mail and location "
                               + "are not in it, but it can hold your local network address if you played over LAN.",
-                         15, CREAM, false), gap);
+                         15, Look.TEXT, false), gap);
 
         // the code library refused the game's code: a code mod turned on or off since the library was made
         boolean library = crash && logSays("does not match");
@@ -142,23 +140,25 @@ public class LogShareActivity extends Activity {
                     : (es ? "La librería de código y el .id que tiene al lado son de armados distintos. Copia juntos los dos "
                             + "archivos de un mismo armado, hechos con la herramienta de esta versión."
                           : "The code library and the .id beside it come from different builds. Copy both files of the same "
-                            + "build together, made with this version's tool."), 15, GOLD, false), gap);
+                            + "build together, made with this version's tool."), 15, Look.GOLD, false), gap);
         } else if (modBuild) {
             box.addView(text(es ? "La librería de código se hizo con otro armado del mod de código que agranda el programa (como "
                                   + "Heavenfall): cambiaste el mod o sus opciones. Vuelve a hacer la librería con los mods que "
                                   + "están activados, o vuelve a los mods del último inicio que funcionó."
                                 : "The code library was made with another build of the code mod that makes the program bigger "
                                   + "(as Heavenfall does): the mod or its options changed. Make the library again with the mods "
-                                  + "that are on, or go back to the mods of the last start that worked.", 15, GOLD, false), gap);
+                                  + "that are on, or go back to the mods of the last start that worked.", 15, Look.GOLD, false), gap);
         } else if (library) {
-            box.addView(text(es ? "La librería de código no coincide con el código del juego y los mods de código que están "
-                                  + "activados (los que traen una carpeta exefs). Vuelve a crear la librería con esos mods "
-                                  + "(Crear el código del juego, abajo: se hace en este teléfono y tarda un rato), o vuelve a los "
-                                  + "mods del último inicio que funcionó."
-                                : "The code library doesn't match the game's code with the code mods that are on (the ones "
-                                  + "with an exefs folder). Build the library again with those mods (Build the game code, below: "
-                                  + "it is made on this phone and takes a while), or go back to the mods of the last start that "
-                                  + "worked.", 15, GOLD, false), gap);
+            box.addView(text(es ? "La librería de código no coincide con el código del juego: se hizo con otro juego, otra versión "
+                                  + "u otra actualización (una actualización cambiada, como un parche de otra persona, pide crearla de "
+                                  + "nuevo), o con otros mods de código (los que traen una carpeta exefs). Vuelve a crear la librería "
+                                  + "con los archivos y los mods que usas ahora (Crear el código del juego, abajo: se hace en este "
+                                  + "teléfono y tarda un rato), o vuelve a los mods del último inicio que funcionó."
+                                : "The code library doesn't match the game's code: it was made from another game, version or "
+                                  + "update (a changed update, such as a patch someone else made, needs it made again), or with "
+                                  + "other code mods (the ones with an exefs folder). Build the library again with the files and "
+                                  + "mods you use now (Build the game code, below: it is made on this phone and takes a while), or "
+                                  + "go back to the mods of the last start that worked.", 15, Look.GOLD, false), gap);
         } else if (codeMod && logSays("exheader.bin:")) {
             // (a mod's exheader.bin the loader refused: another game's or region's, or not the build of its code.bin)
             box.addView(text(es ? "Un mod de código trae un exheader.bin que no va con el juego o con su propio code.bin (otro "
@@ -167,14 +167,14 @@ public class LogShareActivity extends Activity {
                                 : "A code mod brings an exheader.bin that doesn't go with the game or with its own code.bin "
                                   + "(another game or region, or files of two builds of the mod). Build the mod again from your "
                                   + "game, go back to the mods of the last start that worked, or turn the code mods off.",
-                    15, GOLD, false), gap);
+                    15, Look.GOLD, false), gap);
         } else if (codeMod) {
             box.addView(text(es ? "Un mod de código cambió el programa del juego de una forma que este port no puede cargar: "
                                   + "está hecho para los emuladores. Vuelve a los mods del último inicio que funcionó, o apaga "
                                   + "los mods de código."
                                 : "A code mod changed the game's program in a way this port can't load: it is made for the "
                                   + "emulators. Go back to the mods of the last start that worked, or turn the code mods off.",
-                    15, GOLD, false), gap);
+                    15, Look.GOLD, false), gap);
         }
 
         // (1.0.2, S12) a GPU driver of the player's own ran this session (gpu_driver.cpp's line): said, with the way back
@@ -184,7 +184,24 @@ public class LogShareActivity extends Activity {
                                   + "el juego se sigue cerrando, elige Sistema en Opciones › Gráficos y audio › Driver de GPU."
                                 : "This session ran a GPU driver of your own (" + driver.substring(driver.indexOf("driver ")) + "). If "
                                   + "the game keeps closing, choose System in Settings › Graphics & Audio › GPU driver.",
-                    15, GOLD, false), gap);
+                    15, Look.GOLD, false), gap);
+        }
+
+        // (v12) Cheats were on: one made for another version of the game writes where this one keeps something else, and
+        // the game can close at its very start, before its settings can open to turn the cheat off (Discord
+        // 1581383004725452850: "All Item Box Items x99 (Game Version 1.0 Rom)" with MH4U USA 1.3.0, a bad guest memory
+        // access at every start). Said here, with a button that turns them all off (below)
+        final int cheatsOn = crash ? cheatsOn() : 0;
+        if (cheatsOn > 0) {
+            box.addView(text(es ? (cheatsOn == 1 ? "Había un truco encendido" : "Había " + cheatsOn + " trucos encendidos")
+                                  + ". Un truco hecho para otra versión del juego puede cerrarlo, a veces apenas empieza. "
+                                  + "Apágalos y vuelve a abrir el juego; después enciéndelos de a uno en Mods y trucos para "
+                                  + "saber cuál fue."
+                                : (cheatsOn == 1 ? "A cheat was on" : cheatsOn + " cheats were on")
+                                  + ". A cheat made for another version of the game can close it, sometimes as soon as it "
+                                  + "starts. Turn them off and open the game again; then turn them on one at a time in Mods & "
+                                  + "Cheats to find which one it was.",
+                    15, Look.GOLD, false), gap);
         }
 
         // the way back first, alone on its row; then Share log and Close, side by side: nothing wider than the box
@@ -218,9 +235,19 @@ public class LogShareActivity extends Activity {
             if (box.getChildAt(box.getChildCount() - 1) instanceof Button) next.setMargins(dp(8), dp(10), dp(8), 0);
             box.addView(build, next);
         }
+        if (cheatsOn > 0) {  // (v12, above)
+            Button cheats = button(es ? "Apagar los trucos y volver a abrir" : "Turn the cheats off and start again", true);
+            cheats.setOnClickListener(v -> {
+                if (cheatsOff()) startGame();
+                else finish();
+            });
+            LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(first);
+            if (box.getChildAt(box.getChildCount() - 1) instanceof Button) next.setMargins(dp(8), dp(10), dp(8), 0);
+            box.addView(cheats, next);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER);
-        row.setPadding(0, dp(library || codeMod ? 10 : 18), 0, 0);
+        row.setPadding(0, dp(library || codeMod || cheatsOn > 0 ? 10 : 18), 0, 0);
         Button share = button(es ? "Compartir registro" : "Share log", !(library || codeMod));
         share.setOnClickListener(v -> share());
         shareButton = share;
@@ -233,7 +260,7 @@ public class LogShareActivity extends Activity {
         box.addView(row);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PANEL);
+        scroll.setBackgroundColor(Look.PANEL);
         scroll.setFillViewport(true);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {  // (the buttons stay above the system's bar)
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(),
@@ -260,6 +287,55 @@ public class LogShareActivity extends Activity {
         } catch (IOException ignored) {
         }
         return new File(user, "load/mods");
+    }
+
+    /** (v12) The cheats files of the user folder the game ran with: its cheats/*.txt (the mods' folder is user/load/mods). */
+    private File[] cheatFiles() {
+        File[] files = new File(modsDir().getParentFile().getParentFile(), "cheats").listFiles((d, n) -> n.endsWith(".txt"));
+        return files != null ? files : new File[0];
+    }
+
+    /** (v12) How many cheats are on: a `*citra_enabled` line each (mh4n's GatewayCheat, Azahar's format). */
+    private int cheatsOn() {
+        int n = 0;
+        for (File f : cheatFiles()) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                for (String l; (l = r.readLine()) != null; )
+                    if (l.trim().equals("*citra_enabled")) n++;
+            } catch (IOException ignored) {
+            }
+        }
+        return n;
+    }
+
+    /** (v12) Every cheat turned off: the `*citra_enabled` lines taken out of their files, the rest of them as it was. */
+    private boolean cheatsOff() {
+        boolean ok = true;
+        int n = 0;
+        for (File f : cheatFiles()) {
+            StringBuilder text = new StringBuilder();
+            int here = 0;
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                for (String l; (l = r.readLine()) != null; ) {
+                    if (l.trim().equals("*citra_enabled")) here++;
+                    else text.append(l).append('\n');
+                }
+            } catch (IOException e) {
+                Log.e(TAG, "cheats: " + e);
+                ok = false;
+                continue;
+            }
+            if (here == 0) continue;
+            try (OutputStream out = new FileOutputStream(f)) {
+                out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+                n += here;
+            } catch (IOException e) {
+                Log.e(TAG, "cheats: " + e);
+                ok = false;
+            }
+        }
+        Log.i(TAG, "cheats: " + n + " turned off");
+        return ok && n > 0;
     }
 
     /** The last line of the end of this session's log that holds `what` (its text from there on), or null. */

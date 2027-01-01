@@ -46,7 +46,8 @@ public class PicturesActivity extends Activity {
     /** The images folder (app_native/touch.cpp profiles_dir + "/images"). */
     static File folder(Activity a) {
         File chosen = SaveFolder.chosen(a);
-        File base = chosen != null ? new File(chosen, "layout profiles") : new File(AppHome.home(a), "layout profiles");
+        // (1.2: in khorne-ports the profiles stay on each device)
+        File base = chosen != null && !SaveFolder.inKhorne(chosen) ? new File(chosen, "layout profiles") : new File(AppHome.home(a), "layout profiles");
         return new File(base, "images");
     }
 
@@ -71,17 +72,19 @@ public class PicturesActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Look.dp(this, 20);
         box.setPadding(pad, Look.dp(this, 14), pad, Look.dp(this, 16));
-        box.setBackground(Look.plate(this, Look.WINE, 6));
+        box.setBackground(Look.plate(this, Look.PAGE, 6));
         TextView title = Look.text(this, es ? "IMÁGENES DE LOS BOTONES" : "BUTTON PICTURES", 20, Look.GOLD, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
         TextView body = Look.text(this, es
             ? "Imágenes tuyas para los botones táctiles: PNG, JPG o WebP. Cada una se copia, de " + SIDE + " píxeles por lado como "
-                + "mucho, a la carpeta de los perfiles de diseño; después elígela en el editor de diseño con Imagen. Lo que agregues "
-                + "es tu responsabilidad."
+                + "mucho, a la carpeta de los perfiles de diseño; después elígela en el editor de diseño con Imagen. Con el nombre de "
+                + "un botón (attack.png, dodge.png; bow-fire.png solo con arco) va sola a ese botón: así se comparten juegos enteros, "
+                + "con una carpeta de una vez. Lo que agregues es tu responsabilidad."
             : "Pictures of your own for the touch buttons: PNG, JPG or WebP. Each one is copied, at most " + SIDE + " pixels a side, "
-                + "into the layout profiles' folder; then pick it in the layout editor with Picture. What you add is your own "
-                + "responsibility.", 14, Look.CREAM, false);
+                + "into the layout profiles' folder; then pick it in the layout editor with Picture. Named after a button "
+                + "(attack.png, dodge.png; bow-fire.png with a bow only) it goes on that button by itself: whole sets are shared so, "
+                + "a folder at once. What you add is your own responsibility.", 14, Look.TEXT, false);
         body.setPadding(0, Look.dp(this, 10), 0, Look.dp(this, 6));
         box.addView(body);
         TextView where = Look.text(this, (es ? "Carpeta: " : "Folder: ") + folder(this).getAbsolutePath(), 13, Look.GOLD, false);
@@ -129,7 +132,7 @@ public class PicturesActivity extends Activity {
         list.removeAllViews();
         File[] all = folder(this).listFiles(f -> f.isFile() && !f.getName().startsWith(".") && picture(f));
         if (all == null || all.length == 0) {
-            TextView none = Look.text(this, es ? "(ninguna todavía)" : "(none yet)", 13, Look.CREAM, false);
+            TextView none = Look.text(this, es ? "(ninguna todavía)" : "(none yet)", 13, Look.TEXT, false);
             none.setGravity(Gravity.CENTER);
             list.addView(none);
             return;
@@ -146,7 +149,7 @@ public class PicturesActivity extends Activity {
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(Look.dp(this, 40), Look.dp(this, 40));
             vp.setMargins(0, 0, Look.dp(this, 10), 0);
             r.addView(view, vp);
-            TextView name = Look.text(this, f.getName(), 14, Look.CREAM, false);
+            TextView name = Look.text(this, f.getName(), 14, Look.TEXT, false);
             name.setSingleLine(true);
             r.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             Button remove = Look.button(this, es ? "Quitar" : "Remove", false);
@@ -188,7 +191,7 @@ public class PicturesActivity extends Activity {
         }
         box.addView(tabs);
         String shown = dir.getAbsolutePath().substring(root.getAbsolutePath().length());
-        TextView where = Look.text(this, shown.isEmpty() ? "/" : shown, 13, Look.CREAM, false);
+        TextView where = Look.text(this, shown.isEmpty() ? "/" : shown, 13, Look.TEXT, false);
         where.setPadding(Look.dp(this, 4), Look.dp(this, 2), Look.dp(this, 4), Look.dp(this, 6));
         box.addView(where);
         LinearLayout items = new LinearLayout(this);
@@ -201,6 +204,15 @@ public class PicturesActivity extends Activity {
             items.addView(up, wide(Look.dp(this, 42)));
         }
         File[] kids = dir.listFiles(f -> !f.getName().startsWith(".") && (f.isDirectory() || picture(f)));
+        // (1.1, A9) every picture of this folder at once: a set to share, each named after its button goes on it by itself
+        File[] pics = dir.listFiles(f -> f.isFile() && !f.getName().startsWith(".") && picture(f));
+        if (pics != null && pics.length > 1) {
+            Arrays.sort(pics, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            Button all = Look.button(this, (es ? "Agregar las " + pics.length + " imágenes de esta carpeta"
+                                               : "Add the " + pics.length + " pictures of this folder"), true);
+            all.setOnClickListener(v -> { browser.dismiss(); start(pics); });
+            items.addView(all, wide(Look.dp(this, 46)));
+        }
         if (kids != null) {
             Arrays.sort(kids, (a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? -1 : 1)
                                                                            : a.getName().compareToIgnoreCase(b.getName()));
@@ -211,13 +223,13 @@ public class PicturesActivity extends Activity {
                 b.setOnClickListener(v -> {
                     if (folder) { openBrowser(k); return; }
                     browser.dismiss();
-                    start(k);
+                    start(new File[] {k});
                 });
                 items.addView(b, wide(Look.dp(this, 42)));
             }
         }
         if (kids == null || kids.length == 0) {
-            TextView none = Look.text(this, es ? "(vacío)" : "(empty)", 13, Look.CREAM, false);
+            TextView none = Look.text(this, es ? "(vacío)" : "(empty)", 13, Look.TEXT, false);
             none.setPadding(Look.dp(this, 6), Look.dp(this, 8), Look.dp(this, 6), Look.dp(this, 8));
             items.addView(none);
         }
@@ -249,13 +261,19 @@ public class PicturesActivity extends Activity {
         return (n.isEmpty() || n.startsWith(".") ? "picture" + n : n) + ".png";
     }
 
-    /** The picture decoded, made at most SIDE a side, and written as PNG (a background thread). */
-    private void start(File from) {
+    /**
+     * The pictures decoded, each made at most SIDE a side and written as PNG (a background thread), one after the other.
+     * (1.1, A9) What was copied is listed in the folder's .batch: one named after a button (attack.png, bow-fire.png) goes
+     * on it by itself (runtime/touch.cpp pictures_batch_poll).
+     */
+    private void start(File[] all) {
         busy = true;
         add.setEnabled(false);
         say(es ? "Copiando…" : "Copying…", false);
         new Thread(() -> {
             String done = null, why = null;
+            int n = 0;
+            for (File from : all) {
             try {
                 BitmapFactory.Options o = new BitmapFactory.Options();
                 o.inJustDecodeBounds = true;
@@ -278,17 +296,25 @@ public class PicturesActivity extends Activity {
                 }
                 to.delete();
                 if (!tmp.renameTo(to)) throw new IOException((es ? "no se pudo escribir " : "can't write ") + name);
+                try (OutputStream list = new FileOutputStream(new File(dir, ".batch"), true)) {
+                    list.write((name + "\n").getBytes("UTF-8"));
+                }
                 done = name;
+                n++;
             } catch (Exception e) {
-                Log.e(TAG, "pictures: " + e);
-                why = e.getMessage();
+                Log.e(TAG, "pictures: " + from.getName() + ": " + e);
+                why = from.getName() + ": " + e.getMessage();
+            }
             }
             final String ok = done, err = why;
+            final int count = n;
             runOnUiThread(() -> {
                 busy = false;
                 add.setEnabled(true);
-                if (ok != null) say((es ? "Listo: " : "Done: ") + ok + (es ? ". Elígela en el editor con Imagen." : ". Pick it in the editor with Picture."), false);
-                else say((es ? "No se pudo: " : "It couldn't be done: ") + err, true);
+                if (err != null) say((es ? "No se pudo: " : "It couldn't be done: ") + err, true);
+                else if (count > 1) say((es ? "Listo: " + count + " imágenes. Las que tienen el nombre de un botón ya están en él."
+                                            : "Done: " + count + " pictures. Those named after a button are already on it."), false);
+                else if (ok != null) say((es ? "Listo: " : "Done: ") + ok + (es ? ". Elígela en el editor con Imagen." : ". Pick it in the editor with Picture."), false);
                 refresh();
             });
         }).start();

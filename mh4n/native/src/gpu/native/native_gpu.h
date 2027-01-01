@@ -51,16 +51,18 @@
 // MH4N_PASS_TRACE=F,N logs N display transfers' worth of the GPU's passes, copies and loads, with GPU timestamps.
 //
 // TEXTURES (N2-23): a draw binds the textures its TEV stages and lighting read (BindTextures: N2-14's cache and decoder, one image per
-// texture or cube, level 0 only, uploaded flipped as sampling.h says; a unit that is off, has address 0 or cannot be decoded gets a
+// texture or cube, with its mipmap levels (SetMipmaps) or level 0 alone, uploaded flipped as sampling.h says; a unit that is off, has address 0 or cannot be decoded gets a
 // 1x1 null image; the sampler objects are cached by value), made on the thread that calls Execute; the counters are `texture_binds`,
 // `texture_uploads`, `texture_unavailable` and `sampler_creates`. A render target a texture overlaps is written back first.
 // TARGETS AS TEXTURES (`--target-textures`, on by default): a 2D texture that is exactly a colour target held here (address,
 // size, format) and not older than guest memory samples the target's image, or its feedback copy when the draw draws into
 // it too, instead of being written back, decoded and uploaded (TargetAsTexture); `--target-textures off` decodes it from
 // memory as every other texture.
-// LIMITATION: only level 0 of a texture is bound, where Azahar's Vulkan renderer gives a texture `lod.max_level + 1` levels from
-// guest memory. `texture_levels_missing` counts the draws that bind a unit whose max_level register is above 0 (a plain counter,
-// not `stubbed:*`): a minified draw of such a texture samples level 0 and is not the game's picture.
+// MIP LEVELS: with mipmaps on (SetMipmaps, the default) a texture gets `lod.max_level + 1` levels from guest memory, as Azahar's
+// Vulkan renderer gives it (each level a texture of the cache, right after the one before), as many as are whole 8x8 tiles; off,
+// level 0 alone, as before. `texture_levels_missing` counts the draws that bind a unit whose max_level register is above 0 with
+// an image of fewer levels (a plain counter, not `stubbed:*`: mipmaps off, a render target's image, an HD pack's): a minified
+// draw of such a texture samples level 0 and is not the game's picture.
 //
 // RESOLUTION SCALING (`--scale N`, the shortest path to N2-15; scaled_screens.h has the whole of it): the targets are images
 // of N times the size, the viewport, the draw rectangle and the scissor are N times larger; a write-back downscales
@@ -130,6 +132,15 @@ std::unique_ptr<NativeGpu> MakeNativeGpu(Host& host, const NativeOptions& option
 // lit. On again, the game's next draws fill the maps as before.
 void SetShadows(bool on);
 bool Shadows();
+
+// MIPMAPS (`--mipmaps on|off`, an app's own switch, on as it comes; process-wide, any thread; MH4N_MIPMAPS=0|1 overrides it, an
+// A/B with one build): on, a texture whose unit's lod word has max_level above 0 gets the levels the game keeps after its level 0
+// in memory (each at half the size of the one before, up to max_level, while a level is whole 8x8 tiles), sampled with the unit's
+// own filters, mip filter, min_level and max_level and LOD bias, as the console's GPU and Azahar's renderer read them: far
+// textures no longer shimmer. Off, level 0 alone, the picture as before. Taken at each screen picture: the shaders' keys at once
+// and each texture's image as it is next drawn.
+void SetMipmaps(bool on);
+bool Mipmaps();  // the setting the renderer takes: MH4N_MIPMAPS when it is set, else SetMipmaps's
 
 // PS1 STYLE'S PIXELATED TEXTURES (`--ps1-textures 0-6`, an app's own setting; process-wide, any thread, read at every draw that
 // binds a texture): 0 the textures as the game draws them (nothing of this runs). From 1 the 3D world's textures (a texture with

@@ -102,23 +102,34 @@ StageMasks MasksOf(Stage stage) {
 // of one command buffer (rhi-spike.md 6.9): what came before the pass (a load, a lookup that reads the map) is ordered before its
 // stores, and its stores are visible to what follows (a lookup, a write-back), whatever binding set is reused. Outside a render
 // pass: before BeginPass sets the framebuffer, after the pass has ended.
-// Every stage that can touch such an image takes part: the fragment stage (the stores, the lookups), the tests and colour output
-// (an image drawn into as a target), compute (the readback), transfer (copies, clears, uploads) and the host. The vertex stages
-// never read or write one, so they are left out: the vertex work around the pass need not wait for its fragment work (on a
-// tiler, the next passes' vertex and tiling work runs beside it).
+// Every stage that can touch such an image takes part on the source side: the fragment stage (the stores, the lookups), the tests
+// and colour output (an image drawn into as a target), compute (the readback), transfer (copies, clears, uploads) and the host;
+// on the destination side all but compute (render4: the readback's pass orders what came before it with its own barrier, and the
+// next recording's pull-draw passes, which touch no image, need not wait here; ImageBarrierComputeStage). The vertex stages never
+// read or write one, so they are left out: the vertex work around the pass need not wait for its fragment work (on a tiler, the
+// next passes' vertex and tiling work runs beside it).
 void AttachmentlessPassBarrier(Recorder::Impl& r) {
     constexpr VkPipelineStageFlags kStages =
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT;
+    const VkPipelineStageFlags dst = (kStages & ~VkPipelineStageFlags{VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT}) | core::ImageBarrierComputeStage();
     VkMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    vkCmdPipelineBarrier(r.vulkan_list()->vk, kStages, kStages, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    vkCmdPipelineBarrier(r.vulkan_list()->vk, kStages, dst, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 
 } // namespace
+
+VkPipelineStageFlags core::ImageBarrierComputeStage() {
+    static const VkPipelineStageFlags stage = [] {
+        const char* v = std::getenv("MH4N_IMAGE_COMPUTE");
+        return v != nullptr && *v == '1' ? VkPipelineStageFlags{VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT} : VkPipelineStageFlags{0};
+    }();
+    return stage;
+}
 
 void core::AttachmentlessPassEnded(Recorder::Impl& r) {
     if (r.attachmentless_pass) {
@@ -200,7 +211,7 @@ void Recorder::SetPipeline(const Pipeline& pipeline) {
     if (!p.compute && r.pipeline == &p) {
         return;  // bound already (a pipeline stays bound in the command buffer across passes)
     }
-    if (p.compute || r.pipeline == nullptr || r.pipeline->compute || !(r.pipeline->sets == p.sets)) {
+    if (p.compute || r.pipeline == nullptr || r.pipeline->compute || r.pipeline->sets_id != p.sets_id) {  // (render2: ids)
         r.bound_sets = {};  // (sets are kept by a pipeline with the same set shapes only)
     }
     r.vulkan_list()->setPipeline(p.pipeline.get());
@@ -215,7 +226,7 @@ void Recorder::SetPipeline(const Pipeline& pipeline) {
 void Recorder::Bind(const BindingSet& set, u32 index) {
     Impl& r = *impl_;
     RHI_REQUIRE(r.pipeline != nullptr, "Bind before SetPipeline");
-    RHI_REQUIRE(index < r.pipeline->sets.size() && r.pipeline->sets[index] == set.Desc(),
+    RHI_REQUIRE(index < r.pipeline->set_shape_ids.size() && r.pipeline->set_shape_ids[index] == set.impl().shape_id,
                 "the binding set's shape differs from the pipeline's set {}", index);
     ::plume::RenderDescriptorSet* plume_set = set.impl().set.get();
     if (r.pipeline->compute) {
@@ -236,13 +247,10 @@ void Recorder::Bind(const BindingSet& set, u32 index) {
 void Recorder::Bind(const BindingSet& set, u32 index, std::span<const u32> dynamic_offsets) {
     Impl& r = *impl_;
     RHI_REQUIRE(r.pipeline != nullptr, "Bind before SetPipeline");
-    RHI_REQUIRE(index < r.pipeline->sets.size() && r.pipeline->sets[index] == set.Desc(),
+    // (render2: the shapes' ids and the set's count of dynamic slots, made with them, instead of their slot vectors)
+    RHI_REQUIRE(index < r.pipeline->set_shape_ids.size() && r.pipeline->set_shape_ids[index] == set.impl().shape_id,
                 "the binding set's shape differs from the pipeline's set {}", index);
-    RHI_REQUIRE(static_cast<size_t>(std::count_if(set.Desc().slots.begin(), set.Desc().slots.end(),
-                                                  [](const BindingSlot& s) {
-                                                      return s.type == BindingType::UniformBufferDynamic;
-                                                  })) == dynamic_offsets.size(),
-                "one dynamic offset per UniformBufferDynamic slot");
+    RHI_REQUIRE(set.impl().dynamic_count == dynamic_offsets.size(), "one dynamic offset per UniformBufferDynamic slot");
     ::plume::VulkanCommandList* list = r.vulkan_list();
     const ::plume::VulkanPipelineLayout* layout =
         r.pipeline->compute ? list->activeComputePipelineLayout : list->activeGraphicsPipelineLayout;

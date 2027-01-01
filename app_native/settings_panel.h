@@ -50,10 +50,9 @@ bool settings_panel_chat_floating();
 bool settings_panel_chat_typing();
 bool settings_panel_chat_claims(float fx, float fy);
 void settings_panel_chat_request(int what);
-#ifndef __ANDROID__
-// (MH4U for PC: the chat key, pc/pc_net.cpp) the same, with the chat's keyboard up for a line when it can take one
+// (MH4U for PC: the chat key, pc/pc_net.cpp; 1.1, A17: the touch ZR in a town, as the MHGU port's Minus in the Hub)
+// the same, with the chat's keyboard up for a line when it can take one
 void settings_panel_type_chat();
-#endif
 
 // Something is unsaved, or a confirmation is up: the panel wants to stay open.
 bool settings_panel_dirty();

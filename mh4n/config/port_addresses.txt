@@ -56,6 +56,11 @@
 0x00affcb4 effect:uEffect::render               # hooks.cpp
 0x00affcb0 effect:uCameraEffect::render         # hooks.cpp
 0x00339890 effect:uSimpleEffect::render         # hooks.cpp
+0x00e6baf0 GRASS_VTABLE                         # hooks.cpp (Grass: uGrass2)
+0x00b02ed4 GRASS_DESTRUCTOR                     # hooks.cpp (its slot 1)
+0x010572f8 SUNIT_INSTANCE                       # hooks.cpp (event_skip)
+0x00e5c77c VT_SCHEDULER                         # hooks.cpp
+0x00e5edbc VT_MH_SCHEDULER                      # hooks.cpp
 0x00e64d94 VT_AINIT                             # hooks.cpp
 0x00e6c100 VT_AGAMESYS                          # hooks.cpp
 0x00e64d5c VT_ADEMO                             # hooks.cpp
@@ -104,6 +109,7 @@
 0x00ab4b10 FN_REWARDS_EMPTY                     # hooks.cpp
 0x00f32004 SENEMY                               # hooks.cpp
 0x00f3a020 MONSTER_TABLE                        # hooks.cpp
+0x00bebe2c HIT_STEP_RETURN                      # hunt_aids.cpp (By hit: the hit step's call of uEnemy::addPartDamage)
 0x00af5250 hook:sMhMain::frame                  # hooks.cpp
 0x00c46380 hook:uMhCamera::getProjMatrix        # hooks.cpp
 0x002535f8 hook:uFreeCamera::getProjMatrix      # hooks.cpp
@@ -117,6 +123,10 @@
 0x0065c18c hook:aQuest::playing                 # hooks.cpp
 0x00ae65a4 hook:nLayout::objectConstants        # hooks.cpp
 0x00b92e24 hook:QuestHud::updatePanels          # hooks.cpp
+0x00827524 hook:uEnemy::netReceive              # hooks.cpp (online.cpp: small monsters synced)
+0x001091f4 hook:svcGetThreadId                  # hooks.cpp (the game thread's GetThreadId without the system call, 1.2)
+0x0010ed68 hook:__rt_memcpy_w                   # hooks.cpp (the game's word copy by the host, 1.2)
+0x00921f3c hook:uEnemy::addPartDamage           # hooks.cpp (hunt_aids.cpp: the damage numbers' By hit)
 0x002bc238 hook:uBloomFilter::render            # hooks.cpp
 0x003b0804 hook:uMotionBlurFilter::render       # hooks.cpp
 0x001b0890 hook:uDOFFilter::render              # hooks.cpp
@@ -183,3 +193,14 @@
 0x00f7d450 CB_STATS                             # weapon_tree.cpp (Heavenfall's table places, GPL-3.0)
 0x00f6cf9a CB_UP                                # weapon_tree.cpp (Heavenfall's table places, GPL-3.0)
 0x00f581e4 WEAPON_SHARPNESS                     # weapon_tree.cpp (Heavenfall's table places, GPL-3.0)
+0x00f3c960 DIFFICULTY_TABLE                     # online.cpp (the static difficulty table*: health first in each row)
+0x00fb813c SMHNETWORK                           # online.cpp (online_trace's dumps: research)
+0x0069b21c FN_QUEST_LIST_LOAD                   # online.cpp (holder, kind): the counter's quest files and categories
+0x00efce2c CARAVAN_QUEST_TABLE                  # online.cpp (u16 quest numbers, 0-ended; the hall's follow)
+0x00efcfca CARAVAN_QUEST_TABLE_END              # online.cpp (its 0: the combined load's bridge)
+0x00efcfcc HALL_QUEST_TABLE                     # online.cpp
+0x00be2718 FN_RESOURCE_RELEASE                  # online.cpp (one hold of a resource let go)
+0x002ff4cc FN_HEAP_FREE                         # online.cpp (a block freed: the quest list's array)
+0x010572ec SRESOURCE_INSTANCE                   # online.cpp (the resource manager: getResource at vtable +0x38)
+0x010e7370 DTI_RARCHIVE                         # online.cpp
+0x00b7e808 PATH_QUEST00                         # online.cpp ("loc\\data\\quest00", the quest flow's string)

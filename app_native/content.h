@@ -18,10 +18,13 @@
 
 // android_main.cpp: the user folder (before the game starts).
 void content_init(const std::string& user_dir);
-// The app's own cheats (the APK's assets/cheats/comer_rapido.txt: faster eating and drinking, as MHGU's) added to the
-// cheats file, off; once per user folder (cheats/app_cheats_added.txt), so the ones a player removes don't come back. `text` is the
-// asset's: each [Name] block the file doesn't have yet is added. Before the game starts (its cheats load then).
-void content_add_port_cheats(const std::string& text);
+// The app's own cheats (the APK's assets/cheats/comer_rapido.txt: faster eating and drinking, as MHGU's), added to the
+// cheats file, off, by the builds up to 1.0.2.5 (cheats/app_cheats_added.txt says so): since then the same is the
+// Comforts' row Eat and drink faster (mh4u.ini's eat_fast, MHXX's), so those blocks are taken out of the file, the
+// player's own left as they are, and the marker with them. `text` is the asset's (its blocks' [Name] lines, in order).
+// Returns the row's value one of them had on: "faster" for the second (drinks x2.5), "on" for the first, else "".
+// Before the game starts (its cheats load then).
+std::string content_take_port_cheats(const std::string& text);
 const std::string& content_user_dir();
 // The game's title, whose cheats file and mods these are: the USA game's unless the game folder says otherwise.
 constexpr unsigned long long kContentTitle = 0x0004000000126300ull;

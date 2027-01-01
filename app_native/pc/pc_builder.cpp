@@ -813,6 +813,17 @@ wchar_t* build_env(const wchar_t* tmp, const wchar_t* cache, const wchar_t* zig)
 struct RunOut {
     char stage[16] = "", text[400] = "", library[1100] = "";
 };
+
+// (fix1208) Wine or Proton (a Steam Deck): ntdll's own wine_get_version, its version, or null on Windows
+const char* wine_version() {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    using Fn = const char*(__cdecl*)();
+    const auto f = nt ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "wine_get_version"))) : nullptr;
+    return f ? f() : nullptr;
+}
+// A compile said "unable to find zig self exe path": Zig 0.13 can't find its own program under Wine (a Steam Deck under
+// Proton, its builder on D:): the failure is told as that (FailureText "wine"), not as a tool that failed
+bool g_zig_lost = false;
 // One @@ line of pc_build.py (phone_build.py's)
 void at_line(char* line, RunOut* o) {
     char *w = line + 2, *rest = strchr(w, ' ');
@@ -945,6 +956,7 @@ int run_build(const StartArg* a, int jobs, RunOut* o) {
             line[at] = 0, at = 0;
             say("%s", line);
             if (!strncmp(line, "@@", 2)) at_line(line, o);
+            else if (strstr(line, "unable to find zig self exe path")) g_zig_lost = true;
         }
     }
     CloseHandle(rd);
@@ -1027,6 +1039,9 @@ DWORD WINAPI build_thread(void* arg) {
     char root8[MAX_PATH * 3];
     to_utf8(g_root, root8, sizeof root8);
     say("builder %s", root8);
+    g_zig_lost = false;
+    if (const char* wine = wine_version())
+        say("under Wine %s (Proton?): the builder's tools and work on the Wine prefix's own drive (%s)", wine, root8);
     in_root(p, MAX_PATH, L"state.txt");
     char state[1200];
     snprintf(state, sizeof state, "running\n%s", a->game8);
@@ -1052,6 +1067,7 @@ DWORD WINAPI build_thread(void* arg) {
         pcb_snapshot(&j);
         if (g_cancel) finish(PCB_CANCELLED, "", "", jobs);
         else if (code == 0 && o.library[0]) finish(PCB_DONE, "", "", jobs);
+        else if (g_zig_lost) finish(PCB_FAILED, "wine", "Zig: unable to find zig self exe path", jobs);
         else if (o.stage[0]) finish(PCB_FAILED, o.stage, o.text, jobs);
         else finish(PCB_FAILED, pcb_stage_names[j.stage], code == -2 ? "the build couldn't start" : "the build stopped", jobs);
     }
@@ -1076,6 +1092,12 @@ void pcb_init() {
     if (g_ready) return;
     from_utf8(pc_paths().home.c_str(), g_home, MAX_PATH);
     wjoin(g_root, MAX_PATH, g_home, L"builder");
+    // (fix1208) Under Wine (a Steam Deck under Proton) the builder on the prefix's own drive, C: (its user's LOCALAPPDATA):
+    // Zig 0.13 looks for its own program through the drive's mount point, which Wine gives for C: and not always for a
+    // drive mapped to an SD card or another disk (D:\Games\..., 1.0.2: "unable to find zig self exe path"). Windows: as before
+    wchar_t local[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    if (wine_version() && n > 0 && n < MAX_PATH - 20) _snwprintf(g_root, MAX_PATH, L"%ls\\MH4U\\builder", local);
     from_utf8(pc_paths().exe_dir.c_str(), g_exe_dir, MAX_PATH);
     g_job.status = PCB_IDLE;
     g_ready = true;
