@@ -1031,10 +1031,10 @@ TEST_CASE("alpha_test/Never_discards_every_fragment_before_anything_else_runs") 
     CHECK_MESSAGE(AllNear(uber_rig.Render({spec}), {10, 20, 30, 40}, 0, &why), why);
 }
 
-// N2-10 implemented fog and gas: a gas draw is no longer Azahar's transparent black. With the gas region of the block left at zero
-// (this rig writes none) the shading pass finds the density of the cleared target (blue 30, alpha 40) at or above ACCMAX 0, so t = 1,
-// and the all-zero table gives black; the alpha is the TEV's. docs/research/gas.md and gpu_fog_test have the gas cases.
-TEST_CASE("gas/an_unconfigured_gas_draw_is_black_with_the_tev_alpha") {
+// With the gas region of the block left at zero (this rig writes none), the all-zero colour table gives black.
+// The default gas-alpha compatibility path deliberately writes zero until depth density is modelled, preserving
+// sharp MH4U cutscenes; MH4N_GAS_ALPHA=tev explicitly restores the older TEV-alpha experiment.
+TEST_CASE("gas/an_unconfigured_gas_draw_preserves_the_default_cutscene_alpha_workaround") {
     auto backend = test::RequireBackend();
     if (!backend) return;
     Rig spec_rig(backend, false), uber_rig(backend, true);
@@ -1045,9 +1045,11 @@ TEST_CASE("gas/an_unconfigured_gas_draw_is_black_with_the_tev_alpha") {
     s.alpha_src[0] = kPrimaryColor;
     spec.key.texture.tev_stages[0] = s.Raw();
     spec.tri = FullTriangle({100, 100, 100, 255});
+    const char* alpha = std::getenv("MH4N_GAS_ALPHA");
+    const int expected_alpha = alpha != nullptr && std::strcmp(alpha, "tev") == 0 ? 255 : 0;
     std::string why;
-    CHECK_MESSAGE(AllNear(spec_rig.Render({spec}), {0, 0, 0, 255}, 0, &why), why);
-    CHECK_MESSAGE(AllNear(uber_rig.Render({spec}), {0, 0, 0, 255}, 0, &why), why);
+    CHECK_MESSAGE(AllNear(spec_rig.Render({spec}), {0, 0, 0, expected_alpha}, 0, &why), why);
+    CHECK_MESSAGE(AllNear(uber_rig.Render({spec}), {0, 0, 0, expected_alpha}, 0, &why), why);
 }
 
 TEST_CASE("stubs/a_draw_that_needs_a_stubbed_feature_is_reported_by_name") {

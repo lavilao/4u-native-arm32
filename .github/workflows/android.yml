@@ -37,24 +37,47 @@ jobs:
       - name: Check cache lifetimes, shader output, pipelines and vertex loading
         env:
           MH4N_REQUIRE_VULKAN: '1'
+          MH4N_TEST_PROGRESS: '1'
         run: |
           ctest --test-dir build/renderer-tests --output-on-failure \
             -R '^(display_mem|gpu_(frame_skip|queue|resident_vertices|backend_core|pipeline|tev|vertex|shader|compose))_test$'
       - name: Exercise resident vertices and relaxed colours
-        if: ${{ !cancelled() && steps.renderer-build.outcome == 'success' }}
+        if: ${{ success() && steps.renderer-build.outcome == 'success' }}
         env:
           MH4N_REQUIRE_VULKAN: '1'
           MH4N_VERTEX_CACHE_MB: '1'
           MH4N_FRAGMENT_MEDIUMP: '1'
+          MH4N_TEST_PROGRESS: '1'
         run: build/renderer-tests/bin/gpu_tev_test
       - name: Diagnose Vulkan failures
         if: ${{ failure() && steps.renderer-build.outcome == 'success' }}
         env:
           MH4N_REQUIRE_VULKAN: '1'
           VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          MH4N_TEST_PROGRESS: '1'
         run: |
-          gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt 16' \
-            --args build/renderer-tests/bin/gpu_compose_test --no-breaks --test-case='compose/a_normal_draw_reads_the_fragment_block_and_the_key'
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          root = pathlib.Path('build/renderer-tests')
+          temporary = root / 'Testing/Temporary'
+          failed = temporary / 'LastTestsFailed.log'
+          log = temporary / 'LastTest.log'
+          names = [line.split(':', 1)[1] for line in failed.read_text().splitlines()] if failed.exists() else ['gpu_tev_test']
+          text = log.read_text(errors='replace') if log.exists() else ''
+          for name in names[:3]:
+              if not re.fullmatch(r'[a-z_]+_test', name):
+                  continue
+              section = text.split('Testing: ' + name, 1)[-1].split('Testing:', 1)[0]
+              cases = re.findall(r'\[test\] start: (.+)', section)
+              command = ['timeout', '--signal=INT', '--kill-after=15s', '60s', 'gdb', '--batch',
+                         '-ex', 'set pagination off', '-ex', 'set confirm off',
+                         '-ex', 'set print thread-events off', '-ex', 'run',
+                         '-ex', 'thread apply all bt 16', '--args', str(root / 'bin' / name), '--no-breaks']
+              if cases:
+                  command.append('--test-case=' + cases[-1])
+              print('Diagnosing', name, cases[-1] if cases else '(whole binary)', flush=True)
+              subprocess.run(command, check=False)
+          PY
 
   apk:
     name: The armeabi-v7a APK

@@ -50,6 +50,7 @@ namespace {
 constexpr bool kRhiChecks = MH4N_RHI_CHECKS != 0;
 constexpr u32 kMemBase = 0x20000000;
 constexpr u32 kMemSize = 0x1000;
+constexpr u32 kGuestMemBase = 0x14000000;
 
 // ---- synchronisation helpers
 // ---------------------------------------------------------------------
@@ -159,8 +160,14 @@ public:
         return memory.data() + (paddr - kMemBase);
     }
     std::optional<u32> VirtualToPhysical(u32 vaddr) override { return vaddr; }
-    // This host would serve guest memory: the queue must not hand it to the renderer thread.
-    u8* GuestPointer(u32, u32) override { return memory.data(); }
+    // A flat guest mapping: the host validates the full requested range. The
+    // queue forwards this lookup for the GX engine's already-queued DMA work.
+    u8* GuestPointer(u32 vaddr, u32 size) override {
+        if (vaddr < kGuestMemBase || u64{vaddr} + size > u64{kGuestMemBase} + memory.size()) {
+            return nullptr;
+        }
+        return memory.data() + (vaddr - kGuestMemBase);
+    }
     void SignalInterrupt(Interrupt id, u64 delay_ns) override {
         std::lock_guard lock(mutex_);
         signalled_.push_back({id, delay_ns, std::this_thread::get_id()});
@@ -287,7 +294,7 @@ public:
         case kThrow:
             throw std::runtime_error("the wrapped GPU failed");
         case kGuest: {
-            const void* pointer = host_.GuestPointer(0x14000000, 16);
+            const void* pointer = host_.GuestPointer(c.words[1], c.words[2]);
             std::lock_guard lock(s_.guest_mutex);
             s_.guest_pointers.push_back(pointer);
             break;
@@ -1239,29 +1246,30 @@ TEST_CASE("queue/the_time_a_caller_is_blocked_goes_to_queue_wait_us") {
     }
 }
 
-TEST_CASE("queue/guest_pointer_is_withheld_from_the_renderer_thread") {
+TEST_CASE("queue/guest_pointer_forwards_the_host_mapping_and_range_checks_from_the_renderer_thread") {
     WATCHDOG();
     Rig rig;
     QueueGpu& q = rig.q();
     BreachCapture breaches;
-    q.Execute(Cmd(kGuest, 0, 0, 0));
+    q.Execute(Cmd(kGuest, kGuestMemBase + 16, 16, 0));
+    q.Execute(Cmd(kGuest, kGuestMemBase + kMemSize - 8, 16, 0));
+    q.Execute(Cmd(kGuest, 0xFFFFFFFC, 16, 0));
     q.WaitIdle();
     {
         std::lock_guard lock(rig.script.guest_mutex);
-        REQUIRE(rig.script.guest_pointers.size() == 1);
-        CHECK(rig.script.guest_pointers[0] == nullptr); // the real host would have served it
+        REQUIRE(rig.script.guest_pointers.size() == 3);
+        CHECK(rig.script.guest_pointers[0] == rig.host.memory.data() + 16);
+        CHECK(rig.script.guest_pointers[1] == nullptr);  // leaves the host's mapping
+        CHECK(rig.script.guest_pointers[2] == nullptr);  // overflow must not become a valid range
     }
-    if (kRhiChecks) {
-        REQUIRE(breaches.Total() == 1);
-        CHECK(breaches.All()[0].rule == rhi::OwnerRule::WrongThread);
-        CHECK(breaches.All()[0].message.find("GuestPointer") != std::string::npos);
-    } else {
-        WARN_MESSAGE(false,
-                     "the breach itself is not checked: the owner-rule checks are compiled out");
-    }
-    // the same from any other thread: nothing is ever handed out
+    CHECK(breaches.Total() == 0);  // guest DMA pointers are not renderer-owned RHI objects
+    // The caller sees the same host mapping and rejected ranges.
     REQUIRE(q.Proxy() != nullptr);
-    CHECK(q.Proxy()->GuestPointer(0x14000000, 4) == nullptr);
+    CHECK(q.Proxy()->GuestPointer(kGuestMemBase + 4, 4) == rig.host.memory.data() + 4);
+    CHECK(q.Proxy()->GuestPointer(kGuestMemBase - 1, 4) == nullptr);
+    CHECK(q.Proxy()->GuestPointer(kGuestMemBase + kMemSize - 1, 2) == nullptr);
+    CHECK(q.Proxy()->GuestPointer(0xFFFFFFFC, 16) == nullptr);
+    CHECK(breaches.Total() == 0);
     // what the host forwards unchanged is still forwarded
     CHECK(q.Proxy()->PhysicalPointer(kMemBase, 4) == rig.host.memory.data());
     CHECK(q.Proxy()->VirtualToPhysical(0x1234) == std::optional<u32>(0x1234));

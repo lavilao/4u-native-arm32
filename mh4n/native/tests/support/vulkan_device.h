@@ -19,6 +19,7 @@
 // The three plume test binaries include this header too (for the listener and SkipCase).
 // When the validation layer is enabled (VK_INSTANCE_LAYERS names it, or MH4N_RHI_VALIDATION=1) it
 // installs a debug messenger that fails the running test on any warning or error message.
+// MH4N_TEST_PROGRESS=1 flushes each case's start and end to stderr, preserving the last active case if CI times out.
 //
 // Include this header from one translation unit per test binary, after <doctest/doctest.h>'s users.
 #pragma once
@@ -72,7 +73,10 @@ inline void SkipCase(const std::string& why) {
 // A listener, not a reporter: it runs beside the reporter in use, so doctest's own output and counts are unchanged.
 class SkipListener : public doctest::IReporter {
 public:
-    explicit SkipListener(const doctest::ContextOptions&) {}
+    explicit SkipListener(const doctest::ContextOptions&) {
+        const char* progress = std::getenv("MH4N_TEST_PROGRESS");
+        progress_ = progress != nullptr && std::string(progress) == "1";
+    }
 
     void report_query(const doctest::QueryData&) override {}
     void test_run_start() override {}
@@ -89,9 +93,20 @@ public:
         SkipRegistry& registry = Skips();
         std::lock_guard<std::mutex> lock(registry.mutex);
         registry.current_case = data.m_name;
+        if (progress_) {
+            std::fprintf(stderr, "[test] start: %s\n", registry.current_case.c_str());
+            std::fflush(stderr);
+        }
     }
     void test_case_reenter(const doctest::TestCaseData&) override {}
-    void test_case_end(const doctest::CurrentTestCaseStats&) override {}
+    void test_case_end(const doctest::CurrentTestCaseStats&) override {
+        if (progress_) {
+            SkipRegistry& registry = Skips();
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            std::fprintf(stderr, "[test] end: %s\n", registry.current_case.c_str());
+            std::fflush(stderr);
+        }
+    }
     void test_case_exception(const doctest::TestCaseException&) override {}
     void subcase_start(const doctest::SubcaseSignature&) override {}
     void subcase_end() override {}
@@ -103,6 +118,9 @@ public:
             std::fflush(stdout);
         }
     }
+
+private:
+    bool progress_ = false;
 };
 
 REGISTER_LISTENER("mh4n_skips", 1, SkipListener);

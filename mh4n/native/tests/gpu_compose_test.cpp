@@ -686,6 +686,13 @@ TEST_CASE("compose/a_draw_with_no_dirty_fragment_state_reuses_the_allocation_and
     auto state = NewState();
     state->regs[0xC3] = 0xFF302010u;  // const_color[0] = (16, 32, 48)
     auto target = MakeImage(*backend, 4, 4);
+    const auto take_texture_writes = [&]() -> u64 {
+        for (const native::FrameCounter& counter : rig.composer->TakeFrameCounters()) {
+            if (counter.name == "set1_writes") return counter.value;
+        }
+        FAIL("the composer did not report set1_writes");
+        return 0;
+    };
 
     rhi::Recorder rec = backend->BeginRecording();
     rig.composer->BeginRecording(rec);
@@ -715,12 +722,13 @@ TEST_CASE("compose/a_draw_with_no_dirty_fragment_state_reuses_the_allocation_and
     }
     CHECK(rig.uniforms->allocations() == 1);
     CHECK(rig.uniforms->reuses() == 2);
-    CHECK(rig.composer->counters().sets_acquired == 3);
+    // Uniforms and shadow use the arena; the kept texture set is written once outside it.
+    CHECK(rig.composer->counters().sets_acquired == 2);
     CHECK(rig.composer->counters().sets_reused == 6);
+    CHECK(take_texture_writes() == 1);
 
     // The other direction: a fourth draw in the same recording after a dirty constant colour with a new value. The block is
-    // written again to another place, set 0 (which holds its offset) is acquired again, sets 1 and 2 (textures, shadow image)
-    // are still the same.
+    // written again to another place. Set 0 is reused with a new dynamic offset; the texture and shadow sets stay the same.
     state->regs[0xC3] = 0xFF605040u;  // r 0x40, g 0x50, b 0x60
     state->dirty.Reset();
     state->dirty.Set(0xC3);
@@ -737,11 +745,13 @@ TEST_CASE("compose/a_draw_with_no_dirty_fragment_state_reuses_the_allocation_and
     d.fragment_uniforms = *alloc;
     rhi::Result<native::DrawResult> result = rig.composer->Draw(rec, d);
     REQUIRE_MESSAGE(result.ok(), result.error());
-    CHECK_FALSE(result->set0_reused);
+    CHECK(result->set0_reused);
     CHECK(result->set1_reused);
     CHECK(result->set2_reused);
     CHECK(rig.uniforms->allocations() == 2);
-    CHECK(rig.composer->counters().sets_acquired == 4);
+    CHECK(rig.composer->counters().sets_acquired == 2);
+    CHECK(rig.composer->counters().sets_reused == 9);
+    CHECK(take_texture_writes() == 0);
     Run(*backend, std::move(rec));
     // the last draw's colour: the new constant, and the key's alpha byte
     CHECK(AllPixels(*backend, *target, 4, 4, {64, 80, 96, 193}));
@@ -964,7 +974,10 @@ TEST_CASE("compose/the_base_description_and_the_one_layout") {
     CHECK(desc.sets[0].slots.size() == 7);   // three uniform buffers, the three tables, the vertex data
     CHECK(desc.sets[1].slots.size() == 9);   // textures, samplers, tex_color
     CHECK(desc.sets[2].slots.size() == 1);   // the shadow storage image
-    CHECK(desc.sets[0].slots[2].type == rhi::BindingType::UniformBuffer);
+    for (u32 binding = 0; binding < 3; ++binding) {
+        CHECK(desc.sets[0].slots[binding].binding == binding);
+        CHECK(desc.sets[0].slots[binding].type == rhi::BindingType::UniformBufferDynamic);
+    }
     CHECK(desc.sets[0].slots[5].type == rhi::BindingType::StorageBuffer);
     CHECK(desc.sets[0].slots[6].type == rhi::BindingType::StorageBuffer);
     CHECK(desc.sets[1].slots[3].type == rhi::BindingType::Sampler);
