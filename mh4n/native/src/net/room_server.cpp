@@ -695,14 +695,8 @@ std::vector<Member> Server::Members() const {
     std::vector<Member> list;
     std::lock_guard lock(impl_->member_mutex);
     for (const Impl::RoomMember& m : impl_->members) {
-        Member member;
-        member.nickname = m.nickname;
-        member.username = m.user_data.username;
-        member.display_name = m.user_data.display_name;
-        member.avatar_url = m.user_data.avatar_url;
-        member.mac = m.mac_address;
-        member.game = m.game_info;
-        list.push_back(std::move(member));
+        list.push_back(Member{m.nickname, m.user_data.username, m.user_data.display_name,
+                              m.user_data.avatar_url, m.game_info, m.mac_address});
     }
     return list;
 }
