@@ -20,13 +20,14 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: CMake, Ninja and software Vulkan
+      - name: Clang, Ninja and software Vulkan
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ninja-build mesa-vulkan-drivers
+          sudo apt-get install -y clang ninja-build mesa-vulkan-drivers
       - name: Build renderer tests
         run: |
           cmake -S mh4n/native -B build/renderer-tests -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DMH4N_TESTS=ON -DMH4N_WERROR=ON
           cmake --build build/renderer-tests --parallel 2 --target \
             gpu_resident_vertices_test gpu_frame_skip_test display_mem_test gpu_backend_core_test gpu_pipeline_test \
