@@ -133,6 +133,7 @@ jobs:
         with:
           name: arm32-fpscr-device-test
           path: arm32-fpscr-test
+          retention-days: 1
 
       # The 32-bit builder's CPython: pinned by hash into the APK for BuilderTools to check
       - name: The 32-bit builder's CPython, its SHA-256 pinned into the APK
@@ -174,7 +175,8 @@ jobs:
         with:
           name: apk-armeabi-v7a
           path: MH4U-32bit-port-*.apk
-          retention-days: 30
+          # Only needed to pass the APK to the publish job; releases keep the download.
+          retention-days: 1
 
   publish:
     name: Publish the tested APK
