@@ -28,7 +28,9 @@ El único heap declara 3807 MiB. Los tipos son:
 | 2 | Device local, host visible, host cached; no coherente |
 
 Esto confirma que el experimento de vértices cacheados tiene un tipo compatible
-en este teléfono y que debe mantener los flush explícitos. No prueba una ganancia.
+en este teléfono y que debe mantener los flush explícitos. Las reservas del ring
+no coherente ocupan átomos de caché completos, incluso con commits parciales, para
+que un flush posterior no alcance datos que la GPU todavía usa. No prueba una ganancia.
 
 ## Qué consultar en el propio dispositivo
 
@@ -78,3 +80,6 @@ en el teléfono, con la misma escena y configuración, separando primera visita
 y visitas con caché caliente. CI por software comprueba corrección y fallbacks;
 no mide el rendimiento del GE8320. La biblioteca del juego conserva
 `56e7017a868192b1`; estos cambios actualizan solamente la app.
+Los 33 casos de TEV se ejecutan individualmente en CI, con el mismo límite por
+caso y las mismas comprobaciones de píxeles, en vez de compartir un límite
+acumulado de cinco minutos en el renderer por software.
