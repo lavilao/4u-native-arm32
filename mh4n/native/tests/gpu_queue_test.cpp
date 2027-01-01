@@ -1521,6 +1521,7 @@ public:
 // With `wrong_fill` the capture's pages for the fill say 0xAC, so a Gpu that fills with 0xAB fails.
 std::string WriteScene(bool wrong_fill) {
     using namespace gpu_capture;
+    using gpu_capture::kPageSize;
     // MH4N_QUEUE_TEST_KEEP=DIR keeps the two synthetic captures in DIR/good and DIR/bad, to run the
     // capture player on them by hand.
     const char* keep = std::getenv("MH4N_QUEUE_TEST_KEEP");
