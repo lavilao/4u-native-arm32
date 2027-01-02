@@ -473,6 +473,8 @@ public:
     // The whole buffer's memory for the Upload and Readback heaps (stable for the buffer's life); empty
     // for the Device heap. Reading memory the GPU wrote needs Invalidate first.
     std::span<u8> Mapped() const;
+    // Whether CPU reads of the mapped allocation use cached host memory.
+    bool HostCached() const;
     // Make host writes to [offset, offset + size) visible to the GPU / GPU writes visible to the host.
     // No-ops on coherent memory; call them anyway.
     void Flush(u64 offset, u64 size) const;

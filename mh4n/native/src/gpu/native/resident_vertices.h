@@ -1,6 +1,7 @@
 // A bounded byte-exact vertex cache in a ring buffer's reserved prefix. Pages are immutable until
 // every submission reading them has finished. Guest writes need no journal or new code-library ABI:
-// every lookup compares all source bytes against a CPU snapshot, including writes without a flush.
+// every lookup compares all source bytes, including writes without a flush. With mapped cached
+// storage the resident bytes themselves are the snapshot: one copy on a miss, none on a hit.
 #pragma once
 
 #include <algorithm>
@@ -26,7 +27,16 @@ public:
 
     explicit ResidentVertices(size_t bytes, size_t page_bytes = kPageBytes)
         : page_bytes_(std::max<size_t>(page_bytes, 16) & ~size_t{15}),
-          pages_(bytes / page_bytes_), snapshot_(pages_.size() * page_bytes_) {}
+          pages_(bytes / page_bytes_), owned_(pages_.size() * page_bytes_), snapshot_(owned_) {}
+
+    // Storage must outlive the cache and may only be read by the GPU. Callers flush
+    // uploaded allocations; the page lifetime rules protect neighbouring cache atoms.
+    explicit ResidentVertices(std::span<u8> storage, size_t page_bytes = kPageBytes)
+        : page_bytes_(std::max<size_t>(page_bytes, 16) & ~size_t{15}),
+          pages_(storage.size() / page_bytes_), snapshot_(storage.first(pages_.size() * page_bytes_)) {}
+
+    ResidentVertices(const ResidentVertices&) = delete;
+    ResidentVertices& operator=(const ResidentVertices&) = delete;
 
     // Between BeginRecording and Submitted, Get pins every returned page to the current recording.
     // A full cache falls back to streaming; it never waits for the GPU. Offsets refer to the prefix.
@@ -108,7 +118,8 @@ private:
     };
     const size_t page_bytes_;
     std::vector<Page> pages_;
-    std::vector<u8> snapshot_;
+    std::vector<u8> owned_;
+    std::span<u8> snapshot_;
     std::unordered_map<Key, size_t, Hash> entries_;
     size_t current_ = 0;
 };

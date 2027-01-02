@@ -17,7 +17,7 @@ jobs:
   renderer-tests:
     name: Renderer regression tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Clang, Ninja and software Vulkan
@@ -48,7 +48,9 @@ jobs:
           MH4N_VERTEX_CACHE_MB: '1'
           MH4N_FRAGMENT_MEDIUMP: '1'
           MH4N_TEST_PROGRESS: '1'
-        run: ctest --test-dir build/renderer-tests --output-on-failure --no-tests=error -R '^gpu_tev_test/'
+        # The normal run above covers all TEV cases. Only native drawing uses the
+        # resident cache; avoid recompiling every software fragment case twice.
+        run: ctest --test-dir build/renderer-tests --output-on-failure --no-tests=error -R '^gpu_tev_test/native/'
       - name: Diagnose Vulkan failures
         if: ${{ failure() && steps.renderer-build.outcome == 'success' }}
         env:
@@ -83,6 +85,7 @@ jobs:
 
   apk:
     name: The armeabi-v7a APK
+    needs: renderer-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

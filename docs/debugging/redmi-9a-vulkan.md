@@ -83,3 +83,31 @@ no mide el rendimiento del GE8320. La biblioteca del juego conserva
 Los 33 casos de TEV se ejecutan individualmente en CI, con el mismo límite por
 caso y las mismas comprobaciones de píxeles, en vez de compartir un límite
 acumulado de cinco minutos en el renderer por software.
+
+## Siguiente prueba: reutilizar vértices sin duplicar sus datos
+
+La captura `mh4u-log (3).txt` identifica el APK `30afbf90fa`, Vulkan, 1x y
+FrameSkip 0. Hay nueve muestras con al menos 300 dibujos; la mediana de
+`draw_us` es 33.381 ms. La muestra que coincide con ella (VBlank 3540)
+registra `vtx_us=14136` y `compose_us=7014`. Son partes del total y pueden
+incluir esperas: no equivalen a timestamps de GPU. El log no identifica
+cuáles son las muestras de la conversación con el NPC.
+
+En Android ARM32 PowerVR se reserva ahora un prefijo de 4 MiB para vértices
+residentes, únicamente si la asignación real es host-cached. Las comprobaciones
+exactas comparan el guest con ese prefijo mapeado; un miss escribe allí una
+sola vez y un hit evita la copia y el flush. También se reutilizan los buffers
+de atributos constantes. Las páginas siguen protegidas por la finalización
+de las submissions; una página ocupada provoca streaming, no una espera.
+`MH4N_VERTEX_CACHE_MB=0` restaura el streaming. Si falla la asignación o no
+es cacheada, se mantiene esa ruta. No cambian shaders ni la biblioteca del juego.
+
+La ganancia de FPS de este cambio aún necesita medirse en el Redmi. Los
+pipelines nunca vistos siguen compilándose en el hilo del renderer; no se
+activa compilación concurrente en el driver Rogue.
+
+CI ejecuta todos los casos TEV con sus oráculos de píxeles. Las pruebas de
+un único dibujo seleccionan explícitamente el proveedor síncrono, para no
+confundir un dibujo diferido por compilación asíncrona con píxeles incorrectos.
+Después se repiten los casos nativos con caché residente y mediump habilitados.
+El APK solo se compila tras pasar ambas rondas; los artefactos expiran en un día.

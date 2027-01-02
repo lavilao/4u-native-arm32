@@ -167,6 +167,11 @@ BufferUsage Buffer::Usage() const {
 std::span<u8> Buffer::Mapped() const {
     return impl_->mapped != nullptr ? std::span<u8>(impl_->mapped, impl_->desc.size) : std::span<u8>();
 }
+bool Buffer::HostCached() const {
+    VkMemoryPropertyFlags flags = 0;
+    vmaGetAllocationMemoryProperties(impl_->backend->device->allocator, impl_->vulkan()->allocation, &flags);
+    return impl_->mapped != nullptr && (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
+}
 
 void Buffer::Flush(u64 offset, u64 size) const {
     if (impl_->mapped != nullptr && offset < impl_->desc.size) {

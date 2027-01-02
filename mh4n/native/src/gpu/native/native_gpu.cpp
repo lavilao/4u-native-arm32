@@ -1998,11 +1998,14 @@ private:
         rhi::Result<std::unique_ptr<fragment::TableRings>> tables = fragment::TableRings::Create(*backend_);
         // Resident buffers share the pull shader's existing storage binding: a reserved prefix of the
         // vertex ring, never allocated by Map. No shader or code-library ABI change is needed.
-        const u64 resident_bytes = [] {
+        const u64 resident_bytes = [&] {
             const char* v = std::getenv("MH4N_VERTEX_CACHE_MB");
             if (v != nullptr) return u64{static_cast<u32>(std::clamp(std::atoi(v), 0, 16))} << 20;
-            // Opt in while measuring: a miss also copies a CPU snapshot, and a newly
-            // loaded area's changing geometry has not shown a gain on the ARM32 phone.
+#if defined(__ANDROID__) && defined(__arm__) && !defined(__aarch64__)
+            // The GE8320 has host-cached unified memory. Exact checks read the
+            // resident prefix itself, without maintaining a second CPU copy.
+            if (backend_->Caps().vendor_id == 0x1010) return u64{4} << 20;
+#endif
             return u64{0};
         }();
         rhi::Result<std::unique_ptr<rhi::Ring>> vertex_ring =
@@ -2027,9 +2030,12 @@ private:
         tables_ = std::move(*tables);
         vertex_ring_ = std::move(*vertex_ring);
         const u64 prefix = vertex_ring_->GetBuffer()->Size() - kVertexRingBytes;
-        if (prefix != 0) {
-            resident_vertices_ = std::make_unique<ResidentVertices>(static_cast<size_t>(prefix));
-            MH4N_LOG(Info, kLog, "resident vertices: {} MiB on the GPU and {} MiB of exact byte checks", prefix >> 20, prefix >> 20);
+        if (prefix != 0 && vertex_ring_->GetBuffer()->HostCached()) {
+            resident_vertices_ = std::make_unique<ResidentVertices>(
+                vertex_ring_->GetBuffer()->Mapped().first(static_cast<size_t>(prefix)));
+            MH4N_LOG(Info, kLog, "resident vertices: {} MiB, exact checks in mapped cached memory, no duplicate snapshot", prefix >> 20);
+        } else if (prefix != 0) {
+            MH4N_LOG(Info, kLog, "resident vertices: streaming because the allocated memory is not host cached");
         }
         vs_ring_ = std::move(*vs_ring);
         staging_ring_ = std::move(*staging);
@@ -6903,16 +6909,19 @@ private:
             std::array<std::optional<size_t>, rhi::kMaxVertexBindings> resident{};
             for (size_t i = 0; i < loaded.buffers.size(); ++i) {
                 const vertex::VertexBuffer& b = loaded.buffers[i];
-                if (resident_vertices_ != nullptr && i < resident.size() && b.source != nullptr &&
-                    b.source_stride == b.stride && b.Bytes() >= 256) {
-                    const auto cached = resident_vertices_->Get(
-                        {b.source, b.Bytes() - vertex::kVertexTailPadding}, resident_completed_);
+                const bool guest_buffer = b.source != nullptr && b.source_stride == b.stride && b.Bytes() >= 256;
+                const bool fixed_buffer = b.source == nullptr && b.per_instance && !b.data.empty();
+                if (resident_vertices_ != nullptr && i < resident.size() && (guest_buffer || fixed_buffer)) {
+                    const std::span<const u8> source = guest_buffer
+                        ? std::span<const u8>(b.source, b.Bytes() - vertex::kVertexTailPadding)
+                        : std::span<const u8>(b.data);
+                    const auto cached = resident_vertices_->Get(source, resident_completed_);
                     if (cached) {
                         resident[i] = cached->offset;
                         if (cached->uploaded) {
-                            const auto data = resident_vertices_->Data(cached->offset, b.Bytes());
-                            std::memcpy(vertex_ring_->GetBuffer()->Mapped().data() + cached->offset, data.data(), data.size());
-                            vertex_ring_->GetBuffer()->Flush(cached->offset, data.size());
+                            // Get already wrote the reserved prefix. Only make those
+                            // host writes visible; the GPU never writes this prefix.
+                            vertex_ring_->GetBuffer()->Flush(cached->offset, source.size() + ResidentVertices::kTail);
                             ++frame_.vertex_cache_misses;
                         } else {
                             ++frame_.vertex_cache_hits;

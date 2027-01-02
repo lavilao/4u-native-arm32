@@ -1822,7 +1822,14 @@ struct Sim {
     mh4n::gpu_capture::CaptureHost host;
     std::unique_ptr<native::NativeGpu> gpu;
 
-    explicit Sim(native::NativeOptions options = {}) : gpu(native::MakeNativeGpu(host, options)) {}
+    explicit Sim(native::NativeOptions options = {}) {
+        // These single-draw pixel oracles need synchronous pipelines. The runtime's
+        // cache provider may intentionally skip a first draw while a worker builds it;
+        // its asynchronous policy and persistence have their own gpu_pipeline_test.
+        options.options = ParseOptions("capture-player", {"--pipeline-provider", "default", "--no-ubershader"});
+        REQUIRE(options.options.ok());
+        gpu = native::MakeNativeGpu(host, options);
+    }
 
     void Write(u32 paddr, const std::vector<u8>& bytes) {
         REQUIRE(host.WriteBoth(paddr, bytes.data(), static_cast<u32>(bytes.size())));
@@ -1853,6 +1860,14 @@ struct Sim {
         FAIL("no counter " << name);
         return 0;
     }
+    // Provider counters are collected at the frame boundary, not by PeekCounters.
+    u64 TakeCounter(const std::string& name) {
+        for (const auto& c : gpu->TakeFrameCounters()) {
+            if (c.name == name) return c.value;
+        }
+        FAIL("no counter " << name);
+        return 0;
+    }
 };
 
 // The vertices of the full-screen triangle (position, colour) as the vertex arrays hold them.
@@ -1870,7 +1885,7 @@ bool UniformColour(const std::vector<u8>& rgba, std::array<int, 4> want, std::st
 TEST_CASE("fragment/relaxed_colours_compile_without_lowering_coordinate_or_depth_precision") {
     DeviceProfile profile;
     profile.relaxed_colors = true;
-    const auto specialised = GenerateSpecialised(FragmentKey{}, profile, ShaderPass::Normal);
+    const auto specialised = GenerateSpecialised(DefaultKey(), profile, ShaderPass::Normal);
     REQUIRE_MESSAGE(specialised.ok(), specialised.error);
     CHECK(specialised.glsl.find("#define MH4N_COLOR mediump") != std::string::npos);
     CHECK(specialised.glsl.find("MH4N_COLOR vec4 combiner_output") != std::string::npos);
@@ -1890,7 +1905,7 @@ TEST_CASE("fragment/relaxed_colours_compile_without_lowering_coordinate_or_depth
     }
     CHECK(relaxed);
     profile.relaxed_colors = false;
-    const auto precise = GenerateSpecialised(FragmentKey{}, profile, ShaderPass::Normal);
+    const auto precise = GenerateSpecialised(DefaultKey(), profile, ShaderPass::Normal);
     REQUIRE_MESSAGE(precise.ok(), precise.error);
     CHECK(precise.spirv != specialised.spirv);
     CHECK(precise.glsl.find("MH4N_COLOR") == std::string::npos);
@@ -1927,7 +1942,7 @@ TEST_CASE("native/a_geometry_shader_draw_is_drawn_by_the_cpu_path_with_the_expec
     CHECK(sim.Counter("cpu_path_unhandled") == 0);
     CHECK(sim.Counter("native_draws") == 1);
     CHECK(sim.Counter("native_draws_dropped") == 0);
-    CHECK(sim.Counter("pipeline_sync_builds") >= 1);  // the default provider builds on a miss
+    CHECK(sim.TakeCounter("pipeline_sync_builds") >= 1);  // the default provider builds on a miss
 }
 
 TEST_CASE("native/an_accelerated_draw_takes_the_translated_vertex_stage_and_matches_the_cpu_path") {
@@ -1967,14 +1982,16 @@ TEST_CASE("native/resident_vertices_reuse_meshes_and_observe_writes_without_flus
     sim.Write(kVertexBase, mesh({51, 102, 153, 204}));
     l.Write(0x228, 9).Write(0x22A, 0).Write(0x22E, 0);
     sim.Submit(l);
+    const auto initial_uploads = sim.Counter("vertex_cache_misses");
+    CHECK(initial_uploads >= 1);  // mesh, plus any fixed-attribute buffer admitted to the cache
     sim.Submit(l);
-    CHECK(sim.Counter("vertex_cache_misses") == 1);
-    CHECK(sim.Counter("vertex_cache_hits") == 1);
+    CHECK(sim.Counter("vertex_cache_misses") == initial_uploads);
+    CHECK(sim.Counter("vertex_cache_hits") >= 1);
     std::string why;
     CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {51, 102, 153, 204}, &why), why);
     sim.Write(kVertexBase, mesh({153, 51, 204, 102}));
     sim.Submit(l);
-    CHECK(sim.Counter("vertex_cache_misses") == 2);
+    CHECK(sim.Counter("vertex_cache_misses") == initial_uploads + 1);
     CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {153, 51, 204, 102}, &why), why);
 }
 
@@ -1997,10 +2014,10 @@ TEST_CASE("native/force_ubershader_gives_the_same_pixels_and_counts_the_fallback
     std::string why;
     CHECK_MESSAGE(UniformColour(a, {200, 100, 50, 255}, &why), why);
     CHECK(a == b);
-    CHECK(normal.Counter("pipeline_forced_uber") == 0);
     CHECK(normal.Counter("fallback_draws") == 0);
-    CHECK(uber.Counter("pipeline_forced_uber") == 1);
     CHECK(uber.Counter("fallback_draws") == 1);
+    CHECK(normal.TakeCounter("pipeline_forced_uber") == 0);
+    CHECK(uber.TakeCounter("pipeline_forced_uber") == 1);
 }
 
 TEST_CASE("native/a_draw_that_needs_a_stubbed_feature_is_counted") {
@@ -2102,7 +2119,15 @@ TEST_CASE("native/the_frame_counters_and_the_gpu_time_are_reported_per_frame_and
     CHECK(value("stubbed:lighting") == 0);
     CHECK(value("stubbed:gas") == 0);
     // reading resets them
-    for (const mh4n::gpu::Counter& c : sim.gpu->TakeFrameCounters()) CHECK_MESSAGE(c.value == 0, c.name);
+    for (const mh4n::gpu::Counter& c : sim.gpu->TakeFrameCounters()) {
+        if (c.name.starts_with("vma_")) {
+            // Allocation gauges describe still-live buffers; taking a frame does
+            // not free them. Event counters must still reset to zero.
+            CHECK_MESSAGE(c.value == static_cast<u64>(value(c.name)), c.name);
+        } else {
+            CHECK_MESSAGE(c.value == 0, c.name);
+        }
+    }
     // the GPU time of the frame: present once, then none until the next frame draws
     const std::optional<u64> time = sim.gpu->TakeFrameGpuTimeNs();
     CHECK(time.has_value());

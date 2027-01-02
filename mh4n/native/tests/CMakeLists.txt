@@ -45,6 +45,11 @@ foreach (source IN LISTS test_sources)
             set(mh4n_tev_test_name "${test_name}/${mh4n_tev_case_name}")
             add_test(NAME "${mh4n_tev_test_name}" COMMAND ${test_name} "--test-case=${mh4n_tev_case_name}")
             set_tests_properties("${mh4n_tev_test_name}" PROPERTIES TIMEOUT ${mh4n_test_timeout})
+            if (mh4n_tev_case_name STREQUAL "output/every_logic_op_is_the_hardware_op_or_the_shaders_and_both_are_the_software_renderers"
+                AND mh4n_test_timeout LESS 900)
+                # This case compiles every logic-op variant on a cold software driver.
+                set_tests_properties("${mh4n_tev_test_name}" PROPERTIES TIMEOUT 900)
+            endif()
         endforeach()
     else()
         add_test(NAME ${test_name} COMMAND ${test_name})

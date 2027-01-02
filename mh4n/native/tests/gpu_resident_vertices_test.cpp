@@ -8,6 +8,34 @@
 using mh4n::u8;
 using mh4n::gpu::native::ResidentVertices;
 
+TEST_CASE("resident_vertices/mapped_storage_is_written_once_and_tracks_exact_guest_changes") {
+    std::array<u8, 256> mapped;
+    mapped.fill(0xCD);
+    ResidentVertices cache(std::span<u8>(mapped), 128);
+    std::array<u8, 32> guest{};
+    guest[7] = 42;
+    const auto first = cache.Get(guest, 0);
+    REQUIRE(first);
+    CHECK(first->uploaded);
+    CHECK(mapped[first->offset + 7] == 42);
+    for (size_t i = 0; i < ResidentVertices::kTail; ++i) CHECK(mapped[first->offset + guest.size() + i] == 0);
+    const auto before = mapped;
+    const auto hit = cache.Get(guest, 0);
+    REQUIRE(hit);
+    CHECK_FALSE(hit->uploaded);
+    CHECK(mapped == before);
+    cache.Submitted(2);
+    guest[7] = 99;
+    const auto changed = cache.Get(guest, 0);
+    REQUIRE(changed);
+    CHECK(changed->offset != first->offset);
+    CHECK(mapped[first->offset + 7] == 42);
+    CHECK(mapped[changed->offset + 7] == 99);
+    cache.Submitted(3);
+    std::array<u8, 32> other{};
+    CHECK_FALSE(cache.Get(other, 0));  // both pages are in flight, including the mapped version
+}
+
 TEST_CASE("resident_vertices/exact_checks_detect_unflushed_guest_writes_and_keep_old_versions") {
     ResidentVertices cache(256, 128);
     std::array<u8, 32> guest{};
