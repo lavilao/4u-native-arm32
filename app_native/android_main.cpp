@@ -351,6 +351,7 @@ void AttachWindow(mh4n::Runtime& rt) {
     } else {
         Logf("the GPU shows no screens: nothing will be drawn");
     }
+    rt.OnFrame([](u32, u64) { perfstats_game_step(); });
     g_runtime.store(&rt);
 }
 MH4N_REGISTER(mh4n::BootStep, "zz.android.window", mh4n::BootStep{mh4n::Phase::Started, AttachWindow});
@@ -971,6 +972,13 @@ int main(int argc, char* argv[]) {
         if (first_run_gpu_name().find("PowerVR") != std::string::npos) {
             const char* list_env = std::getenv("MH4U_POWERVR_LIST");
             const bool rogue = first_run_gpu_name().find("Rogue") != std::string::npos;
+#if defined(__arm__) && !defined(__aarch64__)
+            // Bound the queue by actual pictures instead of counting both 60 Hz VBlanks of a
+            // 30 Hz picture. Keep the two-picture cap, idle guard, guest fences and explicit overrides.
+            if (rogue && renderer == "vulkan" && perfstats_fps_cap() <= 30) {
+                setenv("MH4N_RENDER_QUEUE_SWAPS", "1", 0);
+            }
+#endif
             const bool list = list_env != nullptr && (*list_env == '0' || *list_env == '1') ? *list_env == '1' : !rogue;
             args.push_back("--no-ubershader");
             if (list) {
@@ -1364,8 +1372,9 @@ int main(int argc, char* argv[]) {
             };
             {
                 const void* before = top_view.picture.get();
+                const auto* before_pixels = top_view.uploaded.get();
                 take(top_view, top);
-                if (top_view.picture.get() != before) {
+                if (top_view.picture.get() != before || top_view.uploaded.get() != before_pixels) {
                     mh4n::pacing::Mark(mh4n::pacing::kAppPicture, shown_game_frame);
                     new_frame = true;
                 }
@@ -1683,10 +1692,13 @@ int main(int argc, char* argv[]) {
             shared_screens_frame_end();
             present_pacing_before_present(new_frame, perfstats_fps_cap());
             if (new_frame) last_frame_present_ms = SDL_GetTicks(), thread_place_shown();
+            const bool changed_top = new_frame;
             new_frame = false;
             mh4n::pacing::Mark(mh4n::pacing::kAppPresentIn);
-            SDL_RenderPresent(renderer);
+            const u64 present_start = SDL_GetTicksNS();
+            const bool presented = SDL_RenderPresent(renderer);
             mh4n::pacing::Mark(mh4n::pacing::kAppPresentOut);
+            if (presented) perfstats_present(changed_top, (SDL_GetTicksNS() - present_start) / 1000);
             shared_screens_note_present((SDL_GetTicksNS() - start) / 1000);
         }
         // (1.0.2) the touch screen on the second display, after the window's present (the window's frame waits for

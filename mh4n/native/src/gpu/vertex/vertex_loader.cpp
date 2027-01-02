@@ -192,7 +192,7 @@ void VertexBuffer::CopyTo(u8* out) const {
 }
 
 void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedDraw& out, bool copy_vertices,
-                            bool defer_indices) {
+                            bool defer_indices, bool range_only) {
     // `out` starts again as a LoadedDraw{}, its buffers' and index list's storage kept for this draw
     size_t buffers_used = 0;
     out.status = LoadStatus::Ok;
@@ -345,7 +345,10 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
                 out.status = LoadStatus::Unmapped;
             } else {
                 index_source = p;
-                indices.resize(draw.num_vertices);
+                // The mapped pull path needs only the range. Avoid expanding and zeroing a u32
+                // vector every draw when its packed list and table already live on the device.
+                const bool expand = !defer_indices || !range_only || convert_fan;
+                if (expand) indices.resize(draw.num_vertices);
                 u32 lo = 0xFFFFFFFFu;
                 u32 hi = 0;
                 // (one loop for each index size, without a test inside: the compiler vectorizes them)
@@ -354,14 +357,14 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
                 if (source_u16) {
                     for (u32 i = 0; i < n; ++i) {
                         const u32 v = ReadU16(p + 2 * i);
-                        out_index[i] = v;
+                        if (expand) out_index[i] = v;
                         lo = std::min(lo, v);
                         hi = std::max(hi, v);
                     }
                 } else {
                     for (u32 i = 0; i < n; ++i) {
                         const u32 v = p[i];
-                        out_index[i] = v;
+                        if (expand) out_index[i] = v;
                         lo = std::min(lo, v);
                         hi = std::max(hi, v);
                     }
@@ -535,7 +538,7 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
         out.list = list;
         out.list_low = vertex_min;
         out.list_high = vertex_min + vertex_num - 1;
-        out.count = static_cast<u32>(list.size());
+        out.count = draw.num_vertices;
         out.index_source = index_source;
         out.index_source_u16 = source_u16;
         deferred_source_u16_ = source_u16;
@@ -548,6 +551,12 @@ void VertexLoader::LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedD
 void VertexLoader::PackIndices(LoadedDraw& out) {
     if (!out.indices_deferred) {
         return;
+    }
+    if (out.list.empty()) {
+        list_.resize(out.count);
+        for (u32 i = 0; i < out.count; ++i) {
+            list_[i] = out.index_source_u16 ? ReadU16(out.index_source + 2 * i) : out.index_source[i];
+        }
     }
     out.indices_deferred = false;
     out.list = {};

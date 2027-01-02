@@ -8,6 +8,42 @@
 using mh4n::u8;
 using mh4n::gpu::native::ResidentVertices;
 
+TEST_CASE("resident_vertices/index_tables_are_exact_typed_and_pinned_with_their_lists") {
+    ResidentVertices cache(256, 128);
+    std::array<u8, 3> indices{1, 2, 3};
+    unsigned builds = 0;
+    auto build = [&](const u8* bytes, mh4n::u32* table) {
+        ++builds;
+        table[0] = 0;
+        return bytes[0] == bytes[1] ? 0u : 1u;
+    };
+    const auto first = cache.GetIndices(indices, 0, 17, 1, build);
+    REQUIRE(first.has_value());
+    CHECK(first->triangles == 1);
+    CHECK(first->bytes == 12);
+    CHECK(cache.Data(first->offset, 4)[3] == 0);
+    cache.Submitted(1);
+    const auto hit = cache.GetIndices(indices, 0, 17, 1, build);
+    REQUIRE(hit.has_value());
+    CHECK_FALSE(hit->uploaded);
+    CHECK(hit->offset == first->offset);
+    CHECK(builds == 1);
+    const auto other = cache.GetIndices(indices, 0, 21, 1, build);
+    REQUIRE(other.has_value());
+    CHECK(other->offset != first->offset);
+    indices[0] = 2;
+    const auto changed = cache.GetIndices(indices, 0, 17, 1, build);
+    REQUIRE(changed.has_value());
+    CHECK(changed->triangles == 0);
+    CHECK(cache.Data(first->offset, 1)[0] == 1);
+    CHECK(builds == 3);
+    cache.Submitted(2);
+    indices[0] = 3;
+    CHECK_FALSE(cache.GetIndices(indices, 1, 17, 1, build));  // hit extended the first page's lifetime
+    CHECK_FALSE(cache.GetIndices(indices, 2, 17, 32, build)); // table plus tail cannot fit
+    CHECK(cache.GetIndices(indices, 2, 17, 1, build).has_value());
+}
+
 TEST_CASE("resident_vertices/mapped_storage_is_written_once_and_tracks_exact_guest_changes") {
     std::array<u8, 256> mapped;
     mapped.fill(0xCD);

@@ -92,6 +92,29 @@ struct Fixture {
 
 }  // namespace
 
+TEST_CASE("display_mem: summaries keep work between samples and count transfer waits separately") {
+    display_mem::RenderWindow window;
+    const std::vector<gpu::Counter> active{{"native_draws", 4}, {"draw_us", 150}, {"vtx_us", 90},
+        {"vtx_prepare_us", 10}, {"vtx_upload_us", 20}, {"pull_index_hits", 3}};
+    const std::vector<gpu::Counter> idle{{"native_draws", 0}, {"pace_us", 500}, {"frames_skipped", 1}};
+    window.Add(active);
+    window.Add(active);
+    window.Add(idle);
+    CHECK(window.active == 2);
+    CHECK(window.draws == 8);
+    CHECK(window.draw_us == 300);
+    CHECK(window.peak_us == 150);
+    CHECK(window.vertex_us == 180);
+    CHECK(window.prepare_us == 20);
+    CHECK(window.upload_us == 40);
+    CHECK(window.hits == 6);
+    CHECK(window.pace_us == 500);
+    CHECK(window.skipped == 1);
+    window = {};
+    CHECK(window.active == 0);
+    CHECK(window.peak_us == 0);
+}
+
 TEST_CASE("display_mem: null-display is a registered GPU, a display GPU, and null is not") {
     CHECK(present::IsDisplayGpu("null-display"));
     CHECK_FALSE(present::IsDisplayGpu("null"));

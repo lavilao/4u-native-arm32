@@ -14,6 +14,22 @@ using mh4n::gpu::native::FrameSkipPictureState;
 using mh4n::gpu::native::ScreenTransferSource;
 using namespace mh4n;
 
+TEST_CASE("frame_skip/auto_only_skips_when_late_and_never_skips_two_turns_in_a_row") {
+    mh4n::gpu::native::AdaptiveFrameSkip cycle;
+    u64 time = 1000000;
+    for (int i = 0; i < 120; ++i) CHECK_FALSE(cycle.Next(true, time += 34000, 33333));
+    CHECK_FALSE(cycle.Next(true, time += 50000, 33333));
+    CHECK(cycle.Next(true, time += 50000, 33333));
+    CHECK_FALSE(cycle.Next(true, time += 75000, 33333));
+    CHECK_FALSE(cycle.Next(true, time += 500000, 33333));  // load or pause
+    CHECK_FALSE(cycle.Next(false, time += 70000, 33333));
+    CHECK_FALSE(cycle.Next(true, time += 70000, 33333));
+    CHECK_FALSE(cycle.Next(true, time += 70000, 16667));  // new cap
+    CHECK(cycle.Next(true, time += 33000, 16667));
+    cycle.Reset();
+    CHECK_FALSE(cycle.Next(true, time += 33000, 16667));
+}
+
 TEST_CASE("frame_skip/each_level_renders_one_then_skips_the_requested_turns") {
     for (int level = 0; level <= 3; ++level) {
         FrameSkipCycle cycle;

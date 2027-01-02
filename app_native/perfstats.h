@@ -9,6 +9,10 @@ extern "C" {
 
 void perfstats_set(bool visible, float fps_cap, bool spanish);  // the settings (any thread)
 float perfstats_fps_cap(void);          // the settings' FPS limit as perfstats_set last had it (any thread)
+#ifdef __ANDROID__
+void perfstats_game_step(void);  // runtime frame-counter change, independent of the display
+void perfstats_present(bool changed_top, unsigned long long present_us);
+#endif
 void perfstats_poll(void);              // host main thread, each loop pass (runtime/ui.c): the phone's temperature, every 2 s at most
 bool perfstats_visible(void);           // game thread (runtime/overlay.cpp): it is to be drawn this frame
 void perfstats_draw(float w, float h);  // game thread, inside the overlay's ImGui frame (display size in pixels)

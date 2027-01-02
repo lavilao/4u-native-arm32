@@ -255,6 +255,9 @@ private:
     u64 trace_busy_ns_ = 0;  // the renderer thread's busy time, read only by it (the pacing trace's r_frame)
     std::atomic<u64> wait_ns_{0};
     std::atomic<u64> frame_waits_{0};
+    // Separate from the read-and-reset debug API; one diagnostic window per N top VBlanks.
+    std::atomic<u64> window_cap_ns_{0}, window_sync_ns_{0};
+    u64 window_vblanks_ = 0, window_last_busy_ = 0;
 
     std::mutex regs_mutex_;
     std::unordered_map<u32, u32> regs_;

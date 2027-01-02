@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
@@ -236,6 +237,7 @@ u64 QueueGpu::Enqueue(std::function<void()> item, bool frame_end) {
             --blocked_;
             const u64 waited = ElapsedNs(begin);
             wait_ns_.fetch_add(waited, std::memory_order_relaxed);
+            window_cap_ns_.fetch_add(waited, std::memory_order_relaxed);
             pacing::Mark(pacing::kQueueWait, static_cast<u32>(waited / 1000));
         }
         ++frames_in_flight_;
@@ -259,6 +261,7 @@ void QueueGpu::WaitFor(u64 seq, bool count) {
     if (count) {
         const u64 waited = ElapsedNs(begin);
         wait_ns_.fetch_add(waited, std::memory_order_relaxed);
+        window_sync_ns_.fetch_add(waited, std::memory_order_relaxed);
         pacing::Mark(pacing::kQueueWait, static_cast<u32>(waited / 1000));
     }
 }
@@ -405,6 +408,19 @@ void QueueGpu::VBlank(u32 screen) {
                 }
             } done{this, frame_end};
             ForwardTarget("VBlank").VBlank(screen);
+            if (screen == 0) {
+                static const int every = [] {
+                    const char* value = std::getenv("MH4N_GPU_COUNTERS");
+                    return value ? std::atoi(value) : 0;
+                }();
+                if (every > 1 && ++window_vblanks_ % every == 0) {
+                    const u64 cap_wait = window_cap_ns_.exchange(0, std::memory_order_relaxed);
+                    const u64 sync_wait = window_sync_ns_.exchange(0, std::memory_order_relaxed);
+                    MH4N_LOG(Info, "GPU.Queue", "window {}: busy_us={} cap_wait_us={} sync_wait_us={}", window_vblanks_,
+                             (trace_busy_ns_ - window_last_busy_) / 1000, cap_wait / 1000, sync_wait / 1000);
+                    window_last_busy_ = trace_busy_ns_;
+                }
+            }
             if (frame_end) {
                 CollectFrameStats();
                 if (pacing::Trace::Get().On()) {  // (the pacing trace: the renderer thread's busy time in the frame)

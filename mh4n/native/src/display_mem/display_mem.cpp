@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <utility>
 
 #include "gpu/native/scaled_screens.h"
@@ -191,22 +192,32 @@ void DisplayMemGpu::VBlank(u32 screen) {
     static const int counters_every = [] { const char* v = std::getenv("MH4N_GPU_COUNTERS"); return v ? std::atoi(v) : 0; }();
     if (screen == 0 && counters_every > 0) {
         if (auto* debug = dynamic_cast<gpu::GpuDebug*>(inner_.get())) {
+            const bool report = ++counter_vblanks_ % counters_every == 0;
+            const auto counters = debug->TakeFrameCounters();
+            counter_window_.Add(counters);
             std::string line;
-            for (const gpu::Counter& c : debug->TakeFrameCounters()) {
+            for (const gpu::Counter& c : counters) {
                 MarkCounter(c);
-                if (c.value != 0) {
-                    line += fmt::format(" {}={}", c.name, c.value);
-                }
+                if (report && c.value != 0) fmt::format_to(std::back_inserter(line), " {}={}", c.name, c.value);
             }
             // MH4N_GPU_TIME=1: the GPU's time for the frame's work (timestamps; it waits for the GPU at every VBlank)
             static const bool gpu_time = [] { const char* v = std::getenv("MH4N_GPU_TIME"); return v != nullptr && *v == '1'; }();
             if (gpu_time) {
                 if (const std::optional<u64> ns = debug->TakeFrameGpuTimeNs()) {
-                    line += fmt::format(" gpu_us={}", *ns / 1000);
+                    if (report) line += fmt::format(" gpu_us={}", *ns / 1000);
                 }
             }
-            if (++counter_vblanks_ % counters_every == 0) {
+            if (report) {
                 MH4N_LOG(Info, kLog, "vblank {}:{}", counter_vblanks_, line);
+                const auto& w = counter_window_;
+                if (counters_every > 1) {
+                    MH4N_LOG(Info, kLog, "window {}: active={} draws={} draw_us={} peak_us={} vtx_us={} prepare_us={} "
+                             "upload_us={} compose_us={} pipeline_us={} pace_us={} ring_us={} pull={} index_hits={} "
+                             "index_misses={} direct={} skipped={}", counter_vblanks_, w.active, w.draws, w.draw_us,
+                             w.peak_us, w.vertex_us, w.prepare_us, w.upload_us, w.compose_us, w.pipeline_us, w.pace_us,
+                             w.ring_us, w.pull, w.hits, w.misses, w.direct, w.skipped);
+                }
+                counter_window_ = {};
             }
         }
     }

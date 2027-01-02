@@ -233,8 +233,10 @@ public:
     // once where it needs them; the pointers are valid while the guest memory is (the draw's own processing).
     // `defer_indices`: an indexed draw's index list is left as read (LoadedDraw::list) for a caller that may not need it
     // packed (the renderer's vertex-stage fix-up reads the values itself); PackIndices packs it when it does.
+    // With `range_only` the deferred list stays packed at index_source and list is empty. PackIndices still works
+    // while guest memory is valid. Converted fans always use the full list.
     void LoadInto(gpu::Host& host, const pica::DrawCall& draw, LoadedDraw& out, bool copy_vertices = true,
-                  bool defer_indices = false);
+                  bool defer_indices = false, bool range_only = false);
     // The index data of a draw LoadInto left deferred (LoadedDraw::indices_deferred), as LoadInto would have made it.
     void PackIndices(LoadedDraw& out);
 

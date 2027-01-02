@@ -2018,6 +2018,48 @@ TEST_CASE("native/pull_flush_excludes_compute_output_unless_the_cpu_prefills_ind
     }
 }
 
+TEST_CASE("native/resident_pull_tables_handle_multiple_groups_and_unflushed_index_changes") {
+    const char* cache = std::getenv("MH4N_VERTEX_CACHE_MB");
+    if (!cache || std::atoi(cache) == 0 || !test::RequireBackend()) return;
+    test::ScopedEnv fixup("MH4N_LIGHTING_FIXUP", "vs");
+    test::ScopedEnv tables("MH4N_PULL_INDEX_CACHE", "1");
+    test::ScopedEnv triangles("MH4N_PULL_TRIANGLES", "1");
+    for (const bool wide : {false, true}) {
+        test::ScopedEnv mode("MH4N_PULL_PREFILL", wide ? "1" : "0");
+        Sim sim;
+        CmdList l;
+        FramebufferRegisters(l);
+        VertexProgram(l, 2);
+        l.Write(kRegUseGs, 0).Write(0x1C6, 0);
+        sim.Write(kVertexBase, TriangleVertices({33, 66, 99, 255}));
+        // The first triangle is degenerate. The 65 remaining ones need two workgroups.
+        std::vector<u8> indices;
+        for (unsigned i = 0; i < 66; ++i) {
+            for (const u8 index : {2, 1, 0}) {
+                indices.push_back(index);
+                if (wide) indices.push_back(0);
+            }
+        }
+        indices[0] = 1;
+        sim.Write(kVertexBase + 0x80000, indices);
+        l.Write(kRegTopology, 0).Write(0x227, 0x80000u | (wide ? 1u << 31 : 0u)).Write(0x228, 198).Write(0x22F, 0);
+        sim.Submit(l);
+        sim.Submit(l);
+        CHECK(sim.Counter("pull_index_hits") == 1);
+        CHECK(sim.Counter("pull_index_misses") == 1);
+        CHECK(sim.Counter("pull_vertices") == 390);
+        CHECK(sim.Counter("pull_direct_draws") == 0);
+        indices[0] = 2;
+        sim.Write(kVertexBase + 0x80000, indices);
+        sim.Submit(l);
+        CHECK(sim.Counter("pull_index_misses") == 2);
+        CHECK(sim.Counter("pull_direct_draws") == 1);
+        CHECK(sim.Counter("pull_vertices") == 588);
+        std::string why;
+        CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {33, 66, 99, 255}, &why), why);
+    }
+}
+
 TEST_CASE("native/force_ubershader_gives_the_same_pixels_and_counts_the_fallback") {
     if (!test::RequireBackend()) return;
     native::NativeOptions forced;

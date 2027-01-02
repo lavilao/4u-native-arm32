@@ -234,6 +234,7 @@ public:
     CachingProvider& operator=(const CachingProvider&) = delete;
 
     rhi::Result<native::PipelineHandle> Lookup(const PipelineKey& key) override;
+    bool NeedsFallbackKey() const override { return options_.background; }
     native::PipelineReadiness Prepare(const PipelineKey& key, const PipelineKey& fallback) override;
     void ReportMiss(const PipelineKey& key, std::string_view reason) override;
     void Hurry(const PipelineKey& key) override;

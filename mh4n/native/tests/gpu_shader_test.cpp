@@ -4677,6 +4677,7 @@ TEST_CASE("the lighting fix-up without a geometry stage: the indexed vertex stag
     CheckSpirvValid(spirv, "the quaternion pass");
 
     CHECK_MESSAGE(shader::CompileGlslToSpirv(shader::FlipPassGlsl(), spirv, error, nullptr, true), error);
+    CHECK_MESSAGE(shader::CompileGlslToSpirv(shader::FlipPassGlsl(true), spirv, error, nullptr, true), error);
     CheckSpirvValid(spirv, "the flip pass");
 
     // not for a config without pull_fixup

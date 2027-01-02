@@ -140,3 +140,37 @@ la caché caliente, sin abrir el menú durante al menos un minuto completo de
 `vertex_resident_draws` y `pull_flush_skipped_bytes` indican dibujos sin reserva
 de streaming y bytes excluidos del rango solicitado antes del redondeo a átomos,
 no tiempo ahorrado. El efecto en FPS sigue pendiente de medir en el teléfono.
+
+## Resultado de `96149a0eff` y prueba combinada
+
+El usuario sigue viendo **17–20 FPS al caminar**. En las cinco muestras de aldea
+con al menos 300 dibujos de `mh4u-log (3).txt`, la mediana de `draw_us` fue
+35,103 ms, con 15,152 ms de vértices y 8,470 ms de composición. La mediana de
+`pull_vertices` fue 101166 frente a 75027 antes: no era una carga idéntica.
+El parche redujo el rango sincronizado, sin una ganancia perceptible.
+
+La prueba combinada conserva la biblioteca `56e7017a868192b1` y el compilador
+serial de Rogue. En el Redmi usa una invocación del pase de signos por triángulo,
+reutiliza la lista de índices y su tabla en las mismas páginas protegidas que los
+vértices y evita construir una clave de shader de respaldo que no se usa. No
+reutiliza resultados que dependan de los uniformes. Con Vulkan ARM32 Rogue a
+30 FPS o menos la cola de dos imágenes cuenta intercambios de la pantalla
+superior, con la protección existente de VBlanks inactivos. Para aislar estos
+cambios, `MH4N_PULL_TRIANGLES=0`, `MH4N_PULL_INDEX_CACHE=0` y
+`MH4N_RENDER_QUEUE_SWAPS=0` restauran cada ruta anterior independientemente.
+
+Una sola sesión: con contador de FPS y Renderer counters activos al arrancar,
+caminar por la misma zona 30 s sin salto, cambiar Salto de cuadros a Automático
+(valor 4) y repetir. El modo automático solo puede omitir un turno seguido, con
+una imagen completa disponible; no modifica el reloj. La tasa del objetivo es
+el número de cambios del contador del juego por segundo respecto al límite
+configurado, no una medición del tiempo simulado. Los FPS del panel Android y
+`top_fps` cuentan cambios de imagen superior presentados por SDL, no refrescos
+físicos del panel ni imágenes interpoladas. Excluir ventanas de menú y carga.
+
+`GPU.DisplayMem: window` suma todos los VBlanks del intervalo. `active` cuenta
+los que tuvieron dibujos, no los cuadros presentados; `prepare_us` y `upload_us`
+son temporizaciones dentro del trabajo de vértices y no deben sumarse a `draw_us`.
+`GPU.Queue: window` separa el bloqueo por cola llena de las demás esperas de
+sincronización. Las esperas terminadas en cada ventana y el tiempo del renderer
+se solapan. No hay lecturas extra de timestamps de la GPU.

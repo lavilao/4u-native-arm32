@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "app_settings.h"
+#include "perfstats.h"
 #include "audio/app_audio.h"
 #include "dsp_hle/mixers.h"
 #include "gpu/native/native_gpu.h"
@@ -59,7 +60,7 @@ void app_live_text_outline(bool on) {
 }
 
 void app_live_frame_skip(int frames) {
-    mh4n::gpu::native::SetFrameSkip(frames);
+    mh4n::gpu::native::SetFrameSkip(frames, perfstats_fps_cap());
 }
 
 void app_live_volume(int percent) {

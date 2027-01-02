@@ -88,7 +88,7 @@
 //     the job's PicaUniformData into shared memory (`uniforms`, as the vertex stage's block), runs a copy of the program
 //     that writes only the quaternion's output attributes for the job's vertex first + i, and stores the quaternion as
 //     4 words at quaternions + 4 i
-//   flip pass (FlipPassGlsl, one dispatch, one invocation a corner): corner i is corner i % 3 of triangle t, i / 3 or
+//   flip pass (FlipPassGlsl, one invocation per corner or per whole triangle): corner i is i % 3 of triangle t, i / 3 or
 //     the table's entry i / 3, of the index list as the device assembles the topology for a geometry stage (a list's
 //     triangle t: 3t, 3t+1, 3t+2; a strip's: t, t+1, t+2 when t is even, t, t+2, t+1 when it is odd; a fan's: t+1, t+2,
 //     0), which keeps each triangle's winding; it stores the index, the corner's vertex * 2 plus 1 when the dot product
@@ -316,7 +316,7 @@ TranslateResult GenerateVertexGlsl(const pica::ShaderSetup& setup, const VertexS
                                    bool quaternion_compute = false);
 
 // The flip pass's compute shader (see above): the same for every program.
-std::string FlipPassGlsl();
+std::string FlipPassGlsl(bool per_triangle = false);
 
 // Compiles Vulkan GLSL (#version 450) to SPIR-V 1.5 (Vulkan 1.2), a vertex stage or a compute stage. On failure
 // `error` has glslang's log.

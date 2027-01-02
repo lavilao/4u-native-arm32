@@ -2,7 +2,7 @@
 // a small plate at the top of the screen in the game's window style, as the touch controls draw it (runtime/touch.cpp):
 // wine-dark, a black edge, red and green rules top and bottom, gold labels and cream values. It sits in the gap the
 // touch HUD leaves at the top, between the health bar's end (~49% of the width) and the target camera's icons (~76%).
-//   - frames: those presented (g_present_count: the renderer counts them), over half a second; the frame time is
+//   - frames: changed top pictures presented on Android, g_present_count on PC, over half a second; the frame time is
 //     theirs on average, and the longest gap between the game's frames in the last second (this is drawn once a frame,
 //     on the game's update thread: runtime/overlay.cpp)
 //   - temperature (Android): the battery's (the sticky ACTION_BATTERY_CHANGED intent: no permission needed) and
@@ -177,21 +177,67 @@ extern "C" bool perfstats_rect(float r[4]) {
 }
 
 std::atomic<uint64_t> g_framegen_presents{0};  // (frame_gen.cpp: the made pictures presented)
+#ifdef __ANDROID__
+static std::atomic<uint32_t> g_steps{0};
+static uint64_t g_top_changes = 0;  // SDL thread only; not redraws or generated frames
+extern "C" void perfstats_game_step(void) {
+    g_steps.fetch_add(1, std::memory_order_relaxed);
+}
+extern "C" void perfstats_present(bool changed_top, unsigned long long present_us) {
+    g_top_changes += changed_top;
+    if (!g_show_stats.load(std::memory_order_relaxed)) return;
+    static uint64_t start = SDL_GetTicksNS(), pictures = g_top_changes, calls = 0, total_us = 0;
+    static uint32_t steps = g_steps.load(std::memory_order_relaxed);
+    ++calls;
+    total_us += present_us;
+    const uint64_t now = SDL_GetTicksNS();
+    if (now - start < 5000000000ull) return;
+    const uint32_t current = g_steps.load(std::memory_order_relaxed);
+    const double seconds = (now - start) / 1e9;
+    const double cap = config_live_fps();
+    if (current != steps && seconds < 6.0 && cap > 0 && cap <= 240) {
+        std::fprintf(stderr, "[perf] %.2f s: game_steps=%u target=%.1f step_rate=%.1f%% top_changes=%llu top_fps=%.1f "
+                     "presents=%llu present_mean_us=%llu\n", seconds, static_cast<unsigned>(current - steps), cap,
+                     (current - steps) * 100.0 / (seconds * cap), static_cast<unsigned long long>(g_top_changes - pictures),
+                     (g_top_changes - pictures) / seconds, static_cast<unsigned long long>(calls),
+                     static_cast<unsigned long long>(total_us / calls));
+    }
+    start = now;
+    steps = current;
+    pictures = g_top_changes;
+    calls = total_us = 0;
+}
+#endif
 extern "C" void perfstats_draw(float w, float h) {
     // the measures: the frames presented in each half second; the longest gap between two of these calls (the game's
     // frames) in each second, the last whole second's shown (the one going on until there is one)
     static uint64_t last, win_t0, win_n0, sec_t0, win_g0;
     static float fps = -1, avg_ms, worst_cur, worst_ms, shown = 0;
-    uint64_t now = SDL_GetTicksNS(), n = g_present_count, gn = g_framegen_presents.load(std::memory_order_relaxed);
+    uint64_t now = SDL_GetTicksNS(), gn = g_framegen_presents.load(std::memory_order_relaxed);
+#ifdef __ANDROID__
+    const uint64_t n = g_top_changes;
+    static uint32_t old_steps = 0;
+    static float step_rate = 0;
+    const uint32_t steps = g_steps.load(std::memory_order_relaxed);
+#else
+    const uint64_t n = g_present_count;
+#endif
     if (!last || now - last > 5000000000ull) {  // (first shown, or after a long gap: hidden meanwhile, the app paused;
                                                 // a stall of a second or more still shows)
         win_t0 = sec_t0 = now, win_n0 = n, win_g0 = gn;
+#ifdef __ANDROID__
+        old_steps = steps;
+#endif
         fps = -1, worst_cur = worst_ms = 0, shown = 0;
     } else {
         worst_cur = std::max(worst_cur, (now - last) / 1e6f);
         if (now - win_t0 >= 500000000ull) {
             double s = (now - win_t0) / 1e9;
             fps = (float)((n - win_n0) / s);
+#ifdef __ANDROID__
+            step_rate = static_cast<float>((steps - old_steps) / s);
+            old_steps = steps;
+#endif
             shown = gn > win_g0 ? (float)((n - win_n0 + gn - win_g0) / s) : 0;  // (frame generation: the frames shown)
             avg_ms = n > win_n0 ? (float)(s * 1e3 / (double)(n - win_n0)) : 0;
             win_t0 = now, win_n0 = n, win_g0 = gn;
@@ -208,9 +254,9 @@ extern "C" void perfstats_draw(float w, float h) {
     decimal(ms, sizeof ms, avg_ms, es);
     decimal(mx, sizeof mx, worst_ms > 0 ? worst_ms : worst_cur, es);
     const char *SEP = " \xC2\xB7 ";  // (U+00B7)
-    Run runs[24];
+    Run runs[32];
     int nr = 0;
-    auto add = [&](const char *t, ImU32 c) { if (nr < 24) runs[nr++] = {t, c}; };
+    auto add = [&](const char *t, ImU32 c) { if (nr < 32) runs[nr++] = {t, c}; };
     float cap = config_live_fps();
 #ifdef _WIN32
     if (cap >= 1000) cap = 0;  // (no limit: settings_pc.h kPcFpsUnlimited)
@@ -220,6 +266,14 @@ extern "C" void perfstats_draw(float w, float h) {
 #endif
     add(f, fps >= cap * .95f ? GOOD : fps >= cap * .75f ? GOLD : BAD);
     add(" FPS", GOLD);
+#ifdef __ANDROID__
+    char speed[32];
+    if (cap > 0 && cap <= 240) {
+        std::snprintf(speed, sizeof speed, es ? "%.0f%% objetivo" : "%.0f%% target", 100.0 * step_rate / cap);
+        add(SEP, DIM);
+        add(speed, step_rate >= cap * .95f ? GOOD : GOLD);
+    }
+#endif
     char sh[16];
     if (shown > 0) {  // ([Graphics] FrameGen making pictures: "30 FPS (60 shown)")
         std::snprintf(sh, sizeof sh, "%.0f", shown);

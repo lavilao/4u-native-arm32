@@ -1096,6 +1096,16 @@ TEST_CASE("a deferred index list: the values as read and their range, packed lat
             CHECK(deferred.count == packed.count);
             CHECK(deferred_loader.counters().restart_widened == packed_loader.counters().restart_widened);
             CHECK(deferred_loader.counters().draws_loaded == 1);
+            deferred_loader.LoadInto(sc.host, sc.draw, deferred, false, true, true);
+            REQUIRE(deferred.indices_deferred);
+            CHECK(deferred.list.empty());
+            REQUIRE(deferred.index_source != nullptr);
+            CHECK(deferred.count == values.size());
+            CHECK(deferred.list_low == 3);
+            CHECK(deferred.list_high == (u16 ? 0xFFFFu : 0xFFu));
+            deferred_loader.PackIndices(deferred);  // fallback if the flip pass is unavailable
+            CHECK(deferred.index_type == packed.index_type);
+            CHECK(deferred.index_data == packed.index_data);
         }
     }
     // an Arrays draw has no list to defer

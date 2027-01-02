@@ -96,6 +96,7 @@ std::atomic<int> g_ps1_textures{0};  // SetPs1Textures (0 to 4)
 std::atomic<bool> g_ps1_geometry{false};  // SetPs1Geometry
 std::atomic<bool> g_text_outline{false};  // SetTextOutline
 std::atomic<int> g_frame_skip{0};
+std::atomic<u32> g_frame_budget_us{33333};
 
 constexpr u32 kVaddrLcd = 0x1ED02000;
 constexpr u32 kLcdRegs = 0x400;
@@ -1327,7 +1328,16 @@ public:
                                           : !shared_wanted_ ? "shared pictures unavailable"
                                           : top_source_ == 0 ? "waiting for a matching screen target"
                                           : !previous_picture ? "waiting for a complete shared picture" : "active";
-            skip_top_turn_ = frame_skip_cycle_.Next(requested, status == "active");
+            if (requested == 4) {
+                frame_skip_cycle_.Reset();
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                skip_top_turn_ = adaptive_skip_.Next(status == "active",
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(now).count()),
+                    g_frame_budget_us.load(std::memory_order_relaxed));
+            } else {
+                adaptive_skip_.Reset();
+                skip_top_turn_ = frame_skip_cycle_.Next(requested, status == "active");
+            }
             if (requested > 0) {
                 ++frame_skip_turns_;
                 if (skip_top_turn_) ++frame_skip_selected_;
@@ -1620,6 +1630,8 @@ public:
         add("prep_us", frame_.prep_us);
         add("tex_us", frame_.tex_us);
         add("vtx_us", frame_.vtx_us);
+        add("vtx_prepare_us", frame_.vtx_prepare_us);
+        add("vtx_upload_us", frame_.vtx_upload_us);
         add("tgt_us", frame_.tgt_us);
         add("compose_us", frame_.compose_us);
         add("pass_begins", frame_.pass_begins);
@@ -1654,6 +1666,10 @@ public:
         add("pull_draws", frame_.pull_draws);
         add("pull_vertices", frame_.pull_vertices);
         add("pull_flush_skipped_bytes", frame_.pull_flush_skipped_bytes);
+        add("pull_index_hits", frame_.pull_index_hits);
+        add("pull_index_misses", frame_.pull_index_misses);
+        add("pull_index_saved_bytes", frame_.pull_index_saved_bytes);
+        add("pull_direct_draws", frame_.pull_direct_draws);
         add("vertex_resident_draws", frame_.vertex_resident_draws);
         add("vertex_cache_hits", frame_.vertex_cache_hits);
         add("frames_skipped", frame_.frames_skipped);
@@ -1822,6 +1838,8 @@ private:
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
         u64 pull_flush_skipped_bytes = 0, vertex_resident_draws = 0;
+        u64 pull_index_hits = 0, pull_index_misses = 0, pull_index_saved_bytes = 0, pull_direct_draws = 0;
+        u64 vtx_prepare_us = 0, vtx_upload_us = 0;  // subsets of vtx_us
         u64 vertex_cache_hits = 0, vertex_cache_misses = 0, vertex_cache_saved_bytes = 0;
         u64 frames_skipped = 0, frame_skip_draws = 0, frame_skip_copies_avoided = 0;
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
@@ -1911,6 +1929,11 @@ private:
                 fixup_mode_ = FixupMode::Vs;
             }
             // (MH4N_PULL_PREFILL=0|1: the vertex stage's indices filled on the CPU first, or not, on any device)
+            const char* triangles = std::getenv("MH4N_PULL_TRIANGLES");
+#if defined(__ANDROID__) && defined(__arm__) && !defined(__aarch64__)
+            flip_triangles_ = caps.vendor_id == 0x1010;
+#endif
+            if (triangles != nullptr) flip_triangles_ = *triangles == '1';
             const char* prefill = std::getenv("MH4N_PULL_PREFILL");
             pull_prefill_indices_ = prefill != nullptr ? *prefill == '1' : caps.vendor_id == kVendorArm;
             const char* touch_skip = std::getenv("MH4N_TOUCH_SKIP");
@@ -2036,7 +2059,10 @@ private:
         if (prefix != 0 && vertex_ring_->GetBuffer()->HostCached()) {
             resident_vertices_ = std::make_unique<ResidentVertices>(
                 vertex_ring_->GetBuffer()->Mapped().first(static_cast<size_t>(prefix)));
-            MH4N_LOG(Info, kLog, "resident vertices: {} MiB, exact checks in mapped cached memory, no duplicate snapshot", prefix >> 20);
+            const char* indices = std::getenv("MH4N_PULL_INDEX_CACHE");
+            cache_pull_indices_ = indices == nullptr || *indices != '0';
+            MH4N_LOG(Info, kLog, "resident vertices: {} MiB, exact checks in mapped cached memory; resident pull indices: {}",
+                     prefix >> 20, cache_pull_indices_);
         } else if (prefix != 0) {
             MH4N_LOG(Info, kLog, "resident vertices: streaming because the allocated memory is not host cached");
         }
@@ -4778,6 +4804,7 @@ private:
             // fresh complete render before any later turn may be skipped.
             if (frame_skip_picture_state_.Update(identity, rendered_complete, skip_top_picture_, repeated != nullptr)) {
                 frame_skip_cycle_.Reset();
+                adaptive_skip_.Reset();
             }
             // Only the source that actually produced the screen authorises skipping.
             top_source_ = source->paddr;
@@ -6773,7 +6800,8 @@ private:
             // (the vertices are copied once, into the ring, below; a draw that may take the fix-up in the vertex stage keeps
             // its index list as read: WritePullList copies it from guest memory, and only the other paths need it packed,
             // PackIndices below)
-            loader_->LoadInto(host_, draw, loaded, false, needs.fixup_gs && fixup_mode_ == FixupMode::Vs);
+            loader_->LoadInto(host_, draw, loaded, false, needs.fixup_gs && fixup_mode_ == FixupMode::Vs,
+                              /*range_only=*/cache_pull_indices_);
             frame_.restart_widened += loader_->counters().restart_widened - seen_restart_widened_;
             seen_restart_widened_ = loader_->counters().restart_widened;
             if (loaded.status != vertex::LoadStatus::Ok) {
@@ -6803,9 +6831,12 @@ private:
                 last_vs_source_ = vs_hash;
             }
             const bool big = BigDraw(draw, geometry, width, height, draw_scale);
-            const PipelineReadiness readiness = PrepareAccelerated(key, needs, ff, loaded, vs_hash, color_address != 0,
-                                                                   depth_address != 0 && wants_depth, depth_format, pull_draw,
-                                                                   big);
+            if (!pull_draw) desc.vertex.input = MakeVertexInput(loaded);
+            const u64 prepare_start = NowUs();
+            const PipelineReadiness readiness = PrepareAccelerated(key, needs, ff, desc.vertex.input, loaded.topology,
+                                                                   vs_hash, color_address != 0, depth_address != 0 && wants_depth,
+                                                                   depth_format, pull_draw, big);
+            frame_.vtx_prepare_us += NowUs() - prepare_start;
             if (readiness == PipelineReadiness::Pending) {
                 // (neither its pipeline nor the fallback is built yet: left out this time, before any vertex work; the
                 // provider's workers build them)
@@ -6905,6 +6936,7 @@ private:
                 bytes += b.Bytes() + 16;
             }
             EnsureRoom(bytes);
+            const u64 upload_start = NowUs();
             // The buffers and the index list, or a pull draw's block, in one allocation of the ring (each part 16-byte
             // aligned): one Map, Flush and Commit a draw (each one takes the ring's lock and Commit a recorder lookup).
             const bool upload_indices = loaded.index_type != vertex::IndexType::None && !pull_draw;
@@ -6935,10 +6967,12 @@ private:
                 }
                 if (i >= resident.size() || !resident[i]) upload += part(b.Bytes());
             }
-            const u64 pull_at = upload;  // (a pull draw's block, after its buffers)
-            if (pull_draw) {
-                upload += PullBytes();
-            }
+            // Keep index inputs in the read-only prefix. The output depends on this draw's uniforms.
+            const auto cached_list = pull_draw && cache_pull_indices_ && loaded.indices_deferred
+                                         ? ResidentPullList(loaded) : std::nullopt;
+            const u64 pull_at = upload;
+            const u64 list_bytes = cached_list ? PullInputBytes() - 4 * shader::kPullHeaderWords : 0;
+            if (pull_draw) upload += PullBytes() - list_bytes;
             rhi::RingAllocation upload_alloc;
             if (upload != 0) {
                 auto mapped = vertex_ring_->Map(upload, 16);
@@ -6977,24 +7011,34 @@ private:
                 for (u32 b = 0; b < shader::kPullHeaderWords; ++b) {
                     words[b] = b < vertex_buffers.size() ? static_cast<u32>(vertex_buffers[b].offset) : 0u;
                 }
-                WritePullList(loaded, reinterpret_cast<u8*>(words + shader::kPullHeaderWords));
-                pull_corners_ = 3 * WritePullTriangles(loaded, words + shader::kPullHeaderWords + pull_list_words_);
+                if (cached_list) {
+                    pull_corners_ = 3 * cached_list->triangles;
+                } else {
+                    WritePullList(loaded, reinterpret_cast<u8*>(words + shader::kPullHeaderWords));
+                    pull_corners_ = 3 * WritePullTriangles(loaded, words + shader::kPullHeaderWords + pull_list_words_);
+                }
+                // An identity triangle table needs no dependent storage-buffer read in the flip pass.
+                if (pull_table_words_ && pull_corners_ == 3 * pull_triangles_) {
+                    pull_list_form_ &= ~shader::kPullTriangleTable;
+                    ++frame_.pull_direct_draws;
+                }
                 if (pull_prefill_indices_ && pull_corners_ != 0) {
                     // Mali's driver finds an indexed draw's range by reading its indices when the draw is recorded: zeros
                     // and, first, the largest the flip pass can write give it the right one (the vertices are numbered
                     // from the draw's first), not that of whatever the ring held there before
-                    u32* indices = words + shader::kPullHeaderWords + pull_list_words_ + pull_table_words_ + 4 * vertices;
+                    u32* indices = words + (PullInputBytes() - list_bytes) / 4 + 4 * vertices;
                     std::memset(indices, 0, 4 * u64{pull_corners_});
                     indices[0] = static_cast<u32>(pull_high_) * 2 + 1;
                 } else {
                     // Compute writes the quaternions and indices. Only the prefill path above has
                     // host writes past the triangle table; both paths reserve the full output.
-                    host_bytes = pull_at + PullInputBytes();
+                    host_bytes = pull_at + PullInputBytes() - list_bytes;
                 }
             }
             if (upload != 0 && !vertex_ring_->Commit(upload, host_bytes).ok()) {
                 return drop("the vertex buffers could not be committed");
             }
+            frame_.vtx_upload_us += NowUs() - upload_start;
             frame_.pull_flush_skipped_bytes += upload - host_bytes;
             if (upload_indices) {
                 index_type = loaded.index_type == vertex::IndexType::U8    ? rhi::IndexType::U8
@@ -7007,16 +7051,16 @@ private:
             topology = ToRhiTopology(loaded.topology);
             desc.vertex.kind = VertexStageKind::Translated;
             desc.vertex.program = vs_hash;
-            desc.vertex.input = MakeVertexInput(loaded);
             if (pull_draw) {
                 // the draw: an indexed list with no vertex input (its block and RecordFixupPasses' records and tables are
                 // in `bytes` already)
                 const u32 vertices = static_cast<u32>(pull_high_ - pull_low_ + 1);
                 const u32 corners = pull_corners_;
                 const u32 header_word = static_cast<u32>((upload_alloc.offset + pull_at) / 4);
-                const u32 list_word = header_word + shader::kPullHeaderWords;
+                const u32 stream_word = header_word + shader::kPullHeaderWords;
+                const u32 list_word = cached_list ? static_cast<u32>(cached_list->offset / 4) : stream_word;
                 const u32 table_word = list_word + pull_list_words_;
-                const u32 quaternions_word = table_word + pull_table_words_;
+                const u32 quaternions_word = cached_list ? stream_word : table_word + pull_table_words_;
                 const u32 indices_word = quaternions_word + 4 * vertices;
                 pull_job_ = PullJob{quaternion_pipeline_, 0, header_word, static_cast<u32>(pull_low_), vertices, quaternions_word,
                                     list_word, corners, indices_word};
@@ -7031,7 +7075,6 @@ private:
                 count = corners;
                 base_vertex = 0;
                 topology = rhi::Topology::TriangleList;
-                desc.vertex.input = VertexInputKey{};
                 ++frame_.pull_draws;
                 frame_.pull_vertices += count;
             }
@@ -8249,6 +8292,7 @@ private:
             else if (c.name == "dst_copies") frame_.dst_copies += c.value;
             else if (c.name == "fallback_draws") frame_.fallback_draws += c.value;
             else if (c.name == "pass_begins") frame_.pass_begins += c.value;
+            else if (c.name == "set1_writes" && c.value) frame_.provider[c.name] += c.value;
         }
         for (const FrameCounter& c : provider_->TakeFrameCounters()) {
             if (c.name == "pipeline_sync_builds") frame_.sync_builds += c.value;
@@ -8261,8 +8305,8 @@ private:
     // and of the fallback it takes on the CPU path (the trivial vertex stage's ubershader pipeline), both with the targets the
     // draw is going to have (the draw path below makes the same adjustments once it has them).
     PipelineReadiness PrepareAccelerated(const fragment::FragmentKey& key, const fragment::Needs& needs, rhi::FixedFunctionState ff,
-                                         const vertex::LoadedDraw& loaded, u64 program, bool color, bool depth, u32 depth_format,
-                                         bool pull, bool big) {
+                                         const VertexInputKey& input, vertex::Topology topology, u64 program, bool color,
+                                         bool depth, u32 depth_format, bool pull, bool big) {
         if (!depth) {
             ff.depth_test = ff.depth_write = ff.stencil_test = false;
         }
@@ -8273,27 +8317,26 @@ private:
         DrawDesc probe;
         probe.vertex.kind = VertexStageKind::Translated;
         probe.vertex.program = program;
-        probe.vertex.input = pull ? VertexInputKey{} : MakeVertexInput(loaded);
+        probe.vertex.input = input;
         probe.fragment = &key;
         probe.needs = needs;
         probe.needs.fixup_gs = needs.fixup_gs && !pull;
         probe.state = ff;
-        probe.topology = pull ? rhi::Topology::TriangleList : ToRhiTopology(loaded.topology);
+        probe.topology = pull ? rhi::Topology::TriangleList : ToRhiTopology(topology);
         probe.color_format = color ? rhi::Format::Rgba8Unorm : rhi::Format::Undefined;
         probe.depth_format = depth ? DepthImageFormat(depth_format) : rhi::Format::Undefined;
         const PipelineKey own = composer_->KeyOf(probe);
         static const VertexInputKey batch_input = InputKeyOf(cpuvertex::MakeBatchVertexLayout());
-        PipelineKey fallback;
-        bool have_fallback = false;
+        std::optional<PipelineKey> fallback;
         const auto fallback_key = [&]() -> const PipelineKey& {
-            if (!have_fallback) {
+            if (!provider_->NeedsFallbackKey()) return own;
+            if (!fallback) {
                 probe.vertex = VertexStageKey{VertexStageKind::Trivial, 0, batch_input};
                 probe.topology = rhi::Topology::TriangleList;
                 probe.fallback_only = true;
                 fallback = composer_->KeyOf(probe);
-                have_fallback = true;
             }
-            return fallback;
+            return *fallback;
         };
         // The key of the draw before, found ready then, is ready still (a pipeline never leaves the provider): no lookup.
         PipelineReadiness readiness = PipelineReadiness::Ready;
@@ -8345,7 +8388,12 @@ private:
         flip_pass_failed_ = true;
         std::vector<u32> spirv;
         std::string error;
-        if (!shader::CompileGlslToSpirv(shader::FlipPassGlsl(), spirv, error, nullptr, true)) {
+        if (!shader::CompileGlslToSpirv(shader::FlipPassGlsl(flip_triangles_), spirv, error, nullptr, true)) {
+            if (flip_triangles_) {
+                MH4N_LOG(Warning, kLog, "triangle flip shader failed: {}; retrying per corner", error);
+                flip_triangles_ = flip_pass_failed_ = false;
+                return EnsureFlipPass();
+            }
             MH4N_LOG(Error, kLog, "the flip pass does not compile: {}", error);
             return false;
         }
@@ -8354,6 +8402,11 @@ private:
         desc.sets = FixupPassSets();
         desc.name = "flip pass";
         rhi::Result<std::shared_ptr<rhi::Pipeline>> made = backend_->CreateComputePipeline(desc);
+        if (!made.ok() && flip_triangles_) {
+            MH4N_LOG(Warning, kLog, "triangle flip pipeline failed: {}; retrying per corner", made.error());
+            flip_triangles_ = flip_pass_failed_ = false;
+            return EnsureFlipPass();
+        }
         rhi::Result<std::shared_ptr<rhi::BindingSet>> set = backend_->CreateBindingSet(FixupPassSets()[0]);
         if (!made.ok() || !set.ok()) {
             MH4N_LOG(Error, kLog, "the flip pass: {} {}", made.ok() ? "" : made.error(), set.ok() ? "" : set.error());
@@ -8373,6 +8426,7 @@ private:
             return false;
         }
         flip_pass_ = *made;
+        MH4N_LOG(Info, kLog, "lighting flip: one invocation per {}", flip_triangles_ ? "triangle" : "corner");
         fixup_set_ = *set;
         flip_pass_failed_ = false;
         return true;
@@ -8391,6 +8445,10 @@ private:
             return;
         }
         constexpr u32 kGroup = shader::kPullComputeGroup;
+        const auto flip_count = [this](u32 corners) {
+            const u32 invocations = flip_triangles_ ? corners / 3 : corners;
+            return (invocations + shader::kPullComputeGroup - 1) / shader::kPullComputeGroup;
+        };
         // the programs, in the order of their first draw, and each one's jobs
         std::vector<std::pair<const rhi::Pipeline*, std::vector<u32>>> programs;
         u32 quaternion_groups = 0, flip_groups = 0;
@@ -8403,7 +8461,7 @@ private:
             }
             it->second.push_back(j);
             quaternion_groups += (job.vertices + kGroup - 1) / kGroup;
-            flip_groups += (job.corners + kGroup - 1) / kGroup;
+            flip_groups += flip_count(job.corners);
         }
         const u64 words = u64{shader::kPullJobWords} * pull_jobs_.size() + quaternion_groups + flip_groups;
         rhi::Result<rhi::RingAllocation> alloc = vertex_ring_->Map(4 * words, 16);
@@ -8435,7 +8493,7 @@ private:
         const u32 flip_table = jobs_word + table;
         u32 group = 0;
         for (u32 j = 0; j < pull_jobs_.size(); ++j) {
-            const u32 n = (pull_jobs_[j].corners + kGroup - 1) / kGroup;
+            const u32 n = flip_count(pull_jobs_[j].corners);
             pull_jobs_[j].flip_group = group;
             for (u32 g = 0; g < n; ++g) {
                 out[table++] = j;
@@ -8504,6 +8562,25 @@ private:
         }
         rec_->EndPrelude();
         pull_jobs_.clear();
+    }
+
+    std::optional<ResidentVertices::IndexAllocation> ResidentPullList(const vertex::LoadedDraw& d) {
+        const size_t bytes = size_t{d.count} * (d.index_source_u16 ? 2u : 1u);
+        if (bytes < 64 || !resident_vertices_) return std::nullopt;
+        const auto entry = resident_vertices_->GetIndices({d.index_source, bytes}, resident_completed_, pull_list_form_,
+            pull_triangles_, [&](const u8* snapshot, u32* table) {
+                // Build from the cached copy, not a second guest read. The prefix is 16-byte aligned.
+                return d.index_source_u16 ? WritePullTrianglesOf(reinterpret_cast<const u16*>(snapshot), d.count, d.topology, table)
+                                          : WritePullTrianglesOf(snapshot, d.count, d.topology, table);
+            });
+        if (entry && entry->uploaded) {
+            vertex_ring_->GetBuffer()->Flush(entry->offset, entry->bytes);
+            ++frame_.pull_index_misses;
+        } else if (entry) {
+            ++frame_.pull_index_hits;
+            frame_.pull_index_saved_bytes += entry->bytes - sizeof(u32);
+        }
+        return entry;
     }
 
     // A pull draw's CPU input: header, index list and triangle table (room for every triangle).
@@ -8597,7 +8674,12 @@ private:
             return pull_triangles_;
         }
         if (d.indices_deferred) {
-            return WritePullTrianglesOf(d.list.data(), d.count, d.topology, table);
+            if (!d.list.empty()) return WritePullTrianglesOf(d.list.data(), d.count, d.topology, table);
+            // A resident miss that fell back to streaming: WritePullList has just copied the
+            // packed, possibly unaligned guest list to the aligned start of the preceding words.
+            const u32* packed = table - pull_list_words_;
+            return d.index_source_u16 ? WritePullTrianglesOf(reinterpret_cast<const u16*>(packed), d.count, d.topology, table)
+                                      : WritePullTrianglesOf(reinterpret_cast<const u8*>(packed), d.count, d.topology, table);
         }
         const u8* data = d.index_data.data();
         switch (d.index_type) {
@@ -8693,7 +8775,10 @@ private:
     std::unique_ptr<fragment::TableRings> tables_;
     std::unique_ptr<rhi::Ring> vertex_ring_, vs_ring_, staging_ring_;
     std::unique_ptr<ResidentVertices> resident_vertices_;
+    bool cache_pull_indices_ = false;
+    bool flip_triangles_ = false;
     FrameSkipCycle frame_skip_cycle_;
+    AdaptiveFrameSkip adaptive_skip_;
     bool skip_top_turn_ = false, skipped_top_draws_ = false, skip_top_picture_ = false;
     u32 top_source_ = 0, last_top_width_ = 0, last_top_height_ = 0;
     FrameSkipPictureState frame_skip_picture_state_;
@@ -9084,8 +9169,10 @@ void SetTextOutline(bool on) {
     g_text_outline.store(on, std::memory_order_relaxed);
 }
 
-void SetFrameSkip(int frames) {
-    const int requested = std::clamp(frames, 0, 3);
+void SetFrameSkip(int frames, float fps) {
+    const int requested = std::clamp(frames, 0, 4);
+    const u32 budget = fps >= 1 && fps <= 240 ? static_cast<u32>(1000000.0f / fps) : 0;
+    g_frame_budget_us.store(budget, std::memory_order_relaxed);
     if (g_frame_skip.exchange(requested, std::memory_order_relaxed) != requested) {
         MH4N_LOG(Info, kLog, "frame skip requested: {}", requested);
     }

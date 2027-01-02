@@ -391,22 +391,19 @@ rhi::Result<DrawResult> DrawComposer::Draw(rhi::Recorder& rec, const DrawDesc& d
     const PipelineKey key = KeyOf(d);
     // The draw before mostly had the same key: its handle again, without the provider's hash and table (not a fallback:
     // that one is asked for again, so the key's own pipeline is taken as soon as it is built).
-    rhi::Result<PipelineHandle> handle = im.last_handle && !im.last_handle->fallback && im.last_key == key ? rhi::Result<PipelineHandle>(*im.last_handle)
-                                                                              : provider_.Lookup(key);
-    if (!handle.ok()) {
-        return Err(handle.error());
-    }
-    if (handle->pending || handle->pipeline == nullptr) {
-        // (neither its pipeline nor the fallback is built yet: left out this time, nothing recorded, the provider's
-        // workers build them; not kept as the last handle, so the next draw with this key asks again)
-        out.skipped = true;
-        return out;
-    }
-    if (!im.last_handle || !(im.last_key == key)) {
+    if (!im.last_handle || im.last_handle->fallback || !(im.last_key == key)) {
+        auto found = provider_.Lookup(key);
+        if (!found.ok()) return Err(found.error());
+        if (found->pending || found->pipeline == nullptr) {
+            out.skipped = true;
+            return out;
+        }
         im.last_key = key;
-        im.last_handle = *handle;
+        im.last_handle = std::move(*found);  // also replace a fallback once its own pipeline is ready
     }
-    out.fallback = handle->fallback || d.fallback_only;
+    // No second large key comparison or shared_ptr increment/decrement on consecutive hits.
+    const PipelineHandle& handle = *im.last_handle;
+    out.fallback = handle.fallback || d.fallback_only;
     if (out.fallback) {
         ++counters_.fallback_draws;
         ++frame_.fallback_draws;
@@ -607,7 +604,7 @@ rhi::Result<DrawResult> DrawComposer::Draw(rhi::Recorder& rec, const DrawDesc& d
     }
 
     // The draw.
-    rec.SetPipeline(*handle->pipeline);
+    rec.SetPipeline(*handle.pipeline);
     // the dynamic offsets of set 0, in binding order (kVsPicaUniforms, kVsUniforms, kFragmentBlock)
     const std::array<u32, 3> offsets = {static_cast<u32>(sig0.vs_pica.offset), static_cast<u32>(sig0.vs.offset),
                                         static_cast<u32>(sig0.fragment.offset)};

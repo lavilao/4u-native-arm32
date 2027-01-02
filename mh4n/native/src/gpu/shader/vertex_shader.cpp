@@ -329,8 +329,9 @@ std::string ResetStateGlsl(u32 num_outputs) {
 
 } // namespace
 
-std::string FlipPassGlsl() {
+std::string FlipPassGlsl(bool per_triangle) {
     std::string out = "#version 450\n\n";
+    if (per_triangle) out += "#define WHOLE_TRIANGLE 1\n";
     out += fmt::format("layout (local_size_x = {}) in;\n\n", kPullComputeGroup);
     out += PassDataGlsl();
     out += fmt::format("layout (set = 0, binding = {}, std430) buffer vs_pull_data {{\n"
@@ -367,6 +368,9 @@ uint VertexAt(uint job, uint size, uint n) {
 void main() {
     uint job = pass_params.x + kJobWords * pull_words[pass_params.y + gl_WorkGroupID.x];
     uint i = (gl_WorkGroupID.x - pull_words[job + kFlipGroup]) * kGroup + gl_LocalInvocationIndex;
+#ifdef WHOLE_TRIANGLE
+    i *= 3u;
+#endif
     if (i >= pull_words[job + kCornerCount]) {
         return;
     }
@@ -387,6 +391,17 @@ void main() {
         second = t + 2u;
         third = 0u;
     }
+#ifdef WHOLE_TRIANGLE
+    // Decode the triangle and load its reference quaternion once. Winding and sign test are unchanged.
+    uint a = VertexAt(job, size, first);
+    uint b = VertexAt(job, size, second);
+    uint c = VertexAt(job, size, third);
+    vec4 q = Quaternion(job, a);
+    uint at = pull_words[job + kIndices] + i;
+    pull_words[at] = a << 1u;
+    pull_words[at + 1u] = (b << 1u) | uint(a != b && dot(q, Quaternion(job, b)) < 0.0);
+    pull_words[at + 2u] = (c << 1u) | uint(a != c && dot(q, Quaternion(job, c)) < 0.0);
+#else
     uint self_vertex = VertexAt(job, size, k == 0u ? first : (k == 1u ? second : third));
     uint first_vertex = k == 0u ? self_vertex : VertexAt(job, size, first);
     uint code = self_vertex << 1u;
@@ -395,6 +410,7 @@ void main() {
         code |= 1u;
     }
     pull_words[pull_words[job + kIndices] + i] = code;
+#endif
 }
 )";
     return out;

@@ -263,6 +263,9 @@ public:
     // vertices are shaded: `fallback` is the pipeline the draw would take instead (a translated draw's is the trivial
     // vertex stage's ubershader pipeline, the vertices shaded on the CPU). The default is Lookup's answer (it builds on a
     // miss) and never answers Fallback.
+    // A synchronous provider that opts out never reads Prepare's second argument. The caller
+    // can then pass the own key instead of constructing a second, unused ubershader key.
+    virtual bool NeedsFallbackKey() const { return true; }
     virtual PipelineReadiness Prepare(const PipelineKey& key, const PipelineKey& fallback) {
         (void)fallback;
         return Lookup(key).ok() ? PipelineReadiness::Ready : PipelineReadiness::Failed;

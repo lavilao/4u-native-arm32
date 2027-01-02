@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "display_mem/render_window.h"
 #include "gpu_capture/image.h"
 #include "mh4n/gpu.h"
 #include "mh4n/present.h"
@@ -99,6 +100,7 @@ private:
     gpu::ScaledScreens* scaled_ = nullptr;  // the inner GPU's, when it renders above 1x
     u32 scale_ = 1;
     u64 counter_vblanks_ = 0;
+    RenderWindow counter_window_;
     gpu_capture::DisplayShadow shadow_;
     std::vector<present::ScreenSink*> sinks_;
     bool shared_wanted_ = false;  // every sink shows shared pictures
