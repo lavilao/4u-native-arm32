@@ -111,3 +111,32 @@ un único dibujo seleccionan explícitamente el proveedor síncrono, para no
 confundir un dibujo diferido por compilación asíncrona con píxeles incorrectos.
 Después se repiten los casos nativos con caché residente y mediump habilitados.
 El APK solo se compila tras pasar ambas rondas; los artefactos expiran en un día.
+
+## Medición de `b470e6a619` y siguiente prueba de vértices
+
+En `mh4u-log (1).txt`, sección `this session`, el Redmi confirmó la caché
+residente de 4 MiB en memoria tipo 2, no coherente, con granularidad 1.
+Vulkan, 1x (536×240), FrameSkip 0. El arranque incluyó 8,086 s de precarga
+serial y el menú pausó el juego de 0:57 a 1:05. La misión comenzó en 1:49.
+Entre 2:01 y 3:01 se mostraron 926 cuadros (15,4 FPS), con p50 de 47,6 ms,
+p90 de 88,6 ms y 47 intervalos de más de 100 ms. `mh4n-render` consumió
+0,91 núcleos y `mh4u-game` 0,63. Esto no mide la ocupación de la GPU.
+El p99 cae en el último grupo del histograma de `app_native/diag.cpp`
+(≥128 ms), que devuelve el máximo; no se debe interpretar como un p99 exacto.
+`gpu_counters=0` impide comparar aciertos de caché o `vtx_us` con la prueba anterior.
+
+La siguiente prueba conserva la reserva completa en el ring, pero no pide al
+driver que sincronice desde la CPU los cuaterniones e índices escritos por la
+GPU. Si la CPU precarga índices (`MH4N_PULL_PREFILL=1`, predeterminado en Mali),
+se mantiene la sincronización completa. Los dibujos sin índices que residen
+íntegramente en el prefijo no reservan espacio de streaming. Los mensajes de
+ajuste de LOD (1454 líneas en esta captura) se espacian sin cambiar el muestreo.
+
+Para comparar, activar **Renderer counters** en Gráficos → Avanzado y reiniciar
+el juego en **ambas** versiones. Repetir la misma ruta en la misma misión con
+la caché caliente, sin abrir el menú durante al menos un minuto completo de
+`[perf]`. Comparar `draw_us`, `vtx_us`, `compose_us`, `pull_vertices` y
+`vertex_cache_hits/misses` entre muestras de carga similar. Los nuevos contadores
+`vertex_resident_draws` y `pull_flush_skipped_bytes` indican dibujos sin reserva
+de streaming y bytes excluidos del rango solicitado antes del redondeo a átomos,
+no tiempo ahorrado. El efecto en FPS sigue pendiente de medir en el teléfono.

@@ -513,7 +513,10 @@ public:
     // recorder: they are free again once that recorder's submission has passed. Fails when the thread
     // has no open recorder, or `size` is above what Map reserved. (If the recorder is dropped without a
     // submission the space is free at once.)
-    Result<void> Commit(u64 size);
+    Result<void> Commit(u64 size) { return Commit(size, size); }
+    // Reserve the same lifetime for all `size` bytes, but flush only the first `host_bytes`.
+    // The rest must be GPU output or unused; a shorter flush never shortens the reservation.
+    Result<void> Commit(u64 size, u64 host_bytes);
 
     const std::shared_ptr<Buffer>& GetBuffer() const;
     u64 Size() const;

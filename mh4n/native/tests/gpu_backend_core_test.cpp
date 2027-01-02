@@ -34,6 +34,7 @@
 #include "gpu/backend/core/to_plume.h"
 #include "gpu/backend/driver_hooks.h"
 #include "mh4n/log.h"
+#include "support/scoped_env.h"
 #include "support/vulkan_device.h"
 #include "vkprobe/live.h"
 #include "vkprobe/report.h"
@@ -56,31 +57,7 @@ namespace {
 
 // ---- helpers ---------------------------------------------------------------------------------------------------
 
-void SetEnv(const char* name, const char* value) {
-#if defined(_WIN32)
-    _putenv_s(name, value != nullptr ? value : "");
-#else
-    if (value != nullptr) {
-        setenv(name, value, 1);
-    } else {
-        unsetenv(name);
-    }
-#endif
-}
-
-struct ScopedEnv {
-    std::string name;
-    std::string old;
-    bool had = false;
-    ScopedEnv(const char* n, const char* value) : name(n) {
-        if (const char* current = std::getenv(n)) {
-            had = true;
-            old = current;
-        }
-        SetEnv(n, value);
-    }
-    ~ScopedEnv() { SetEnv(name.c_str(), had ? old.c_str() : nullptr); }
-};
+using mh4n::test::ScopedEnv;
 
 // A real loader whose instance creation accepts only 1.1, as on the ARM32 PowerVR driver.
 // Advertising 1.2 exercises the incompatible-driver retry without requiring that phone in CI.
@@ -1955,6 +1932,26 @@ TEST_CASE("ring/a_resident_prefix_is_never_allocated_even_after_wraparound") {
         const auto ready = backend->Submit(std::move(rec));
         backend->WaitIdle(ready);
         for (size_t j = 0; j < 64; ++j) CHECK(ring.GetBuffer()->Mapped()[j] == 0x5A);
+    }
+}
+
+TEST_CASE("ring/a_short_host_flush_still_pins_the_gpu_output_until_submission_finishes") {
+    auto backend = test::RequireBackend();
+    if (!backend) return;
+    auto made = backend->CreateRing(4096, BufferUsage::Vertex | BufferUsage::Storage, "compute output");
+    REQUIRE_MESSAGE(made.ok(), made.error());
+    Ring& ring = **made;
+    for (const u64 host_bytes : {0u, 68u, 4096u}) {
+        auto rec = backend->BeginRecording();
+        auto allocation = ring.Map(4096, 16);
+        REQUIRE_MESSAGE(allocation.ok(), allocation.error());
+        CHECK(allocation->offset == 0);
+        std::memset(allocation->data.data(), 0x5A, static_cast<size_t>(host_bytes));
+        CHECK_FALSE(ring.Commit(4096, 4097).ok());
+        REQUIRE(ring.Commit(4096, host_bytes).ok());
+        CHECK_FALSE(ring.Map(16, 16).ok());  // even the unwritten tail is busy
+        const auto ready = backend->Submit(std::move(rec));
+        backend->WaitIdle(ready);
     }
 }
 

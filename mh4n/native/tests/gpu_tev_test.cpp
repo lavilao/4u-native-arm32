@@ -94,6 +94,7 @@
 #include "mh4n/gpu.h"
 #include "mh4n/options.h"
 #include "mh4n/registry.h"
+#include "support/scoped_env.h"
 #include "support/vulkan_device.h"
 
 using namespace mh4n;
@@ -1986,12 +1987,35 @@ TEST_CASE("native/resident_vertices_reuse_meshes_and_observe_writes_without_flus
     sim.Submit(l);
     CHECK(sim.Counter("vertex_cache_misses") == initial_uploads);
     CHECK(sim.Counter("vertex_cache_hits") >= 1);
+    CHECK(sim.Counter("vertex_resident_draws") == 2);  // no streaming reservation, even on the first upload
     std::string why;
     CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {51, 102, 153, 204}, &why), why);
     sim.Write(kVertexBase, mesh({153, 51, 204, 102}));
     sim.Submit(l);
     CHECK(sim.Counter("vertex_cache_misses") == initial_uploads + 1);
     CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {153, 51, 204, 102}, &why), why);
+}
+
+TEST_CASE("native/pull_flush_excludes_compute_output_unless_the_cpu_prefills_indices") {
+    if (!test::RequireBackend()) return;
+    test::ScopedEnv fixup("MH4N_LIGHTING_FIXUP", "vs");
+    for (const char* prefill : {"0", "1"}) {
+        test::ScopedEnv mode("MH4N_PULL_PREFILL", prefill);
+        Sim sim;
+        CmdList l;
+        FramebufferRegisters(l);
+        VertexProgram(l, 2);
+        l.Write(kRegUseGs, 0).Write(0x1C6, 0);  // lighting fix-up, but TEV still selects the primary colour
+        sim.Write(kVertexBase, TriangleVertices({33, 66, 99, 255}));
+        sim.Write(kVertexBase + 0x80000, {2, 1, 0});
+        l.Write(kRegTopology, 0).Write(0x227, 0x80000).Write(0x228, 3).Write(0x22F, 0);
+        sim.Submit(l);
+        CHECK(sim.Counter("pull_draws") == 1);
+        // Three float4 quaternions and three u32 indices follow the host-written triangle table.
+        CHECK(sim.Counter("pull_flush_skipped_bytes") == (*prefill == '1' ? 0u : 60u));
+        std::string why;
+        CHECK_MESSAGE(UniformColour(sim.ColorBuffer(), {33, 66, 99, 255}, &why), "prefill " << prefill << ": " << why);
+    }
 }
 
 TEST_CASE("native/force_ubershader_gives_the_same_pixels_and_counts_the_fallback") {

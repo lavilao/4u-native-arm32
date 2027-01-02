@@ -1653,6 +1653,8 @@ public:
         add("fixup_draws", frame_.fixup_draws);
         add("pull_draws", frame_.pull_draws);
         add("pull_vertices", frame_.pull_vertices);
+        add("pull_flush_skipped_bytes", frame_.pull_flush_skipped_bytes);
+        add("vertex_resident_draws", frame_.vertex_resident_draws);
         add("vertex_cache_hits", frame_.vertex_cache_hits);
         add("frames_skipped", frame_.frames_skipped);
         add("frame_skip_draws", frame_.frame_skip_draws);
@@ -1819,6 +1821,7 @@ private:
         u64 tile_draws = 0;          // ... drawn in one pass instead of copied (DrawTiles, gpu4)
         u64 fixup_draws = 0;  // draws with the lighting fix-up's geometry stage
         u64 pull_draws = 0, pull_vertices = 0;  // ... with it in the vertex stage, and their vertices
+        u64 pull_flush_skipped_bytes = 0, vertex_resident_draws = 0;
         u64 vertex_cache_hits = 0, vertex_cache_misses = 0, vertex_cache_saved_bytes = 0;
         u64 frames_skipped = 0, frame_skip_draws = 0, frame_skip_copies_avoided = 0;
         u64 touch_skipped = 0;                  // draws of the hidden touch screen left out (NoteScreenTransfer)
@@ -6377,10 +6380,11 @@ private:
         // drew right. The lod range is clamped here, to the image's own levels, so the ask is defined everywhere
         // and every device samples the one level the image holds.
         if (sampler_params.lod_min > image->MipLevels() - 1 || sampler_params.lod_max > image->MipLevels() - 1) {
-            if (++sampler_clamps_ <= 8 || sampler_clamps_ % 256 == 0) {
+            // Common on the game's single-level atlases: keep examples, then report only at doublings.
+            if (++sampler_clamps_ <= 8 || (sampler_clamps_ >= 256 && std::has_single_bit(sampler_clamps_))) {
                 MH4N_LOG(Info, kLog, "the unit {} sampler asked for levels {}..{} of an image with {} level(s): clamped "
-                                     "(the level above the image's is undefined, and a PowerVR reads it black)", unit,
-                         sampler_params.lod_min, sampler_params.lod_max, image->MipLevels());
+                                     "(a PowerVR reads it black; {} clamps so far)", unit, sampler_params.lod_min,
+                         sampler_params.lod_max, image->MipLevels(), sampler_clamps_);
             }
             sampler_params.lod_min = std::min(sampler_params.lod_min, image->MipLevels() - 1);
             sampler_params.lod_max = std::min(sampler_params.lod_max, image->MipLevels() - 1);
@@ -6935,12 +6939,15 @@ private:
             if (pull_draw) {
                 upload += PullBytes();
             }
-            // A non-indexed draw can keep every vertex in the resident prefix. Ring::Map
-            // still needs a nonempty reservation even when there is nothing left to upload.
-            upload = std::max<u64>(upload, 16);
-            rhi::Result<rhi::RingAllocation> upload_alloc = vertex_ring_->Map(upload, 16);
-            if (!upload_alloc.ok()) {
-                return drop("the vertex buffers do not fit the ring");
+            rhi::RingAllocation upload_alloc;
+            if (upload != 0) {
+                auto mapped = vertex_ring_->Map(upload, 16);
+                if (!mapped.ok()) return drop("the vertex buffers do not fit the ring");
+                upload_alloc = *mapped;
+            } else {
+                // A non-indexed draw wholly in the prefix: Get pinned the pages, and FlushRecording
+                // stamps them even when there are no streaming allocations in this recording.
+                ++frame_.vertex_resident_draws;
             }
             u64 at = 0;
             for (size_t i = 0; i < loaded.buffers.size(); ++i) {
@@ -6949,15 +6956,16 @@ private:
                     vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), *resident[i]});
                     continue;
                 }
-                b.CopyTo(upload_alloc->data.data() + at);  // from guest memory
-                vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), upload_alloc->offset + at});
+                b.CopyTo(upload_alloc.data.data() + at);  // from guest memory
+                vertex_buffers.push_back(rhi::VertexBufferBinding{vertex_ring_->GetBuffer().get(), upload_alloc.offset + at});
                 at += part(b.Bytes());
             }
             if (upload_indices) {
-                std::memcpy(upload_alloc->data.data() + at, loaded.index_data.data(), loaded.index_data.size());
+                std::memcpy(upload_alloc.data.data() + at, loaded.index_data.data(), loaded.index_data.size());
                 index_buffer = vertex_ring_->GetBuffer().get();
-                index_offset = upload_alloc->offset + at;
+                index_offset = upload_alloc.offset + at;
             }
+            u64 host_bytes = upload;
             if (pull_draw) {
                 // The header (each binding's data in the ring, as bytes) and the corners, which the CPU writes, then the
                 // quaternions and the indices, which the compute passes write (vertex_shader.h). The indices as they are
@@ -6965,7 +6973,7 @@ private:
                 // a driver that finds an indexed draw's range by reading its indices when the draw is recorded (Mali's)
                 // then finds the right one, not that of whatever the ring held there before.
                 const u32 vertices = static_cast<u32>(pull_high_ - pull_low_ + 1);
-                u32* words = reinterpret_cast<u32*>(upload_alloc->data.data() + pull_at);
+                u32* words = reinterpret_cast<u32*>(upload_alloc.data.data() + pull_at);
                 for (u32 b = 0; b < shader::kPullHeaderWords; ++b) {
                     words[b] = b < vertex_buffers.size() ? static_cast<u32>(vertex_buffers[b].offset) : 0u;
                 }
@@ -6978,11 +6986,16 @@ private:
                     u32* indices = words + shader::kPullHeaderWords + pull_list_words_ + pull_table_words_ + 4 * vertices;
                     std::memset(indices, 0, 4 * u64{pull_corners_});
                     indices[0] = static_cast<u32>(pull_high_) * 2 + 1;
+                } else {
+                    // Compute writes the quaternions and indices. Only the prefill path above has
+                    // host writes past the triangle table; both paths reserve the full output.
+                    host_bytes = pull_at + PullInputBytes();
                 }
             }
-            if (!vertex_ring_->Commit(upload).ok()) {  // (which flushes the space on memory that is not coherent)
+            if (upload != 0 && !vertex_ring_->Commit(upload, host_bytes).ok()) {
                 return drop("the vertex buffers could not be committed");
             }
+            frame_.pull_flush_skipped_bytes += upload - host_bytes;
             if (upload_indices) {
                 index_type = loaded.index_type == vertex::IndexType::U8    ? rhi::IndexType::U8
                              : loaded.index_type == vertex::IndexType::U32 ? rhi::IndexType::U32
@@ -7000,7 +7013,7 @@ private:
                 // in `bytes` already)
                 const u32 vertices = static_cast<u32>(pull_high_ - pull_low_ + 1);
                 const u32 corners = pull_corners_;
-                const u32 header_word = static_cast<u32>((upload_alloc->offset + pull_at) / 4);
+                const u32 header_word = static_cast<u32>((upload_alloc.offset + pull_at) / 4);
                 const u32 list_word = header_word + shader::kPullHeaderWords;
                 const u32 table_word = list_word + pull_list_words_;
                 const u32 quaternions_word = table_word + pull_table_words_;
@@ -7094,7 +7107,6 @@ private:
             shader::WritePicaUniformData(state.vs, reinterpret_cast<shader::PicaUniformData*>(vs_alloc->data.data()));
             std::memset(vs_alloc->data.data() + sizeof(shader::PicaUniformData), 0, 1792 - sizeof(shader::PicaUniformData));
             std::memcpy(vs_alloc->data.data() + 1792, &vs_data, sizeof(vs_data));
-            vs_ring_->GetBuffer()->Flush(vs_alloc->offset, kVsUniformAllocation);
             if (!vs_ring_->Commit(kVsUniformAllocation).ok()) {
                 return drop("the vertex uniforms could not be committed");
             }
@@ -8448,7 +8460,6 @@ private:
             r[shader::kPullJobBaseVertex] = static_cast<u32>(job.base_vertex);
             r[shader::kPullJobTriangleTable] = job.table_word;
         }
-        vertex_ring_->GetBuffer()->Flush(alloc->offset, 4 * words);
         if (!vertex_ring_->Commit(4 * words).ok()) {
             MH4N_LOG(Error, kLog, "the fix-up passes' records could not be committed: {} draws without the flip", pull_jobs_.size());
             pull_jobs_.clear();
@@ -8463,8 +8474,7 @@ private:
             }
             const u32 block[4] = {jobs_word, table_word, 0, 0};
             std::memcpy(p->data.data(), block, sizeof(block));
-            vs_ring_->GetBuffer()->Flush(p->offset, sizeof(block));
-            if (!vs_ring_->Commit(16).ok()) {
+            if (!vs_ring_->Commit(sizeof(block)).ok()) {
                 return std::nullopt;
             }
             return static_cast<u32>(p->offset);
@@ -8496,11 +8506,14 @@ private:
         pull_jobs_.clear();
     }
 
-    // A pull draw's bytes in the vertex ring: the header, its index list (words), its triangle table (room for every
-    // triangle), the quaternions (4 words a vertex), the indices (room for every triangle's corners).
+    // A pull draw's CPU input: header, index list and triangle table (room for every triangle).
+    u64 PullInputBytes() const {
+        return 4 * (shader::kPullHeaderWords + u64{pull_list_words_} + u64{pull_table_words_});
+    }
+
+    // Followed by the compute output: quaternions (4 words a vertex) and indices (3 words a triangle).
     u64 PullBytes() const {
-        return 4 * (shader::kPullHeaderWords + u64{pull_list_words_} + u64{pull_table_words_} +
-                    4 * u64(pull_high_ - pull_low_ + 1) + 3 * u64{pull_triangles_});
+        return PullInputBytes() + 4 * (4 * u64(pull_high_ - pull_low_ + 1) + 3 * u64{pull_triangles_});
     }
 
     // The lighting fix-up in the vertex stage (vertex_shader.h, `pull_fixup`): whether the draw can take it, and the range of

@@ -314,8 +314,11 @@ Result<RingAllocation> Ring::Map(u64 size, u64 alignment) {
     }
 }
 
-Result<void> Ring::Commit(u64 size) {
+Result<void> Ring::Commit(u64 size, u64 host_bytes) {
     RingState& state = *impl_->state;
+    if (host_bytes > size) {
+        return Error{fmt::format("Ring::Commit: {} host bytes exceed the {} committed bytes", host_bytes, size)};
+    }
     if (size > impl_->last_size) {
         return Error{fmt::format("Ring::Commit: {} bytes, but the last Map reserved {}", size, impl_->last_size)};
     }
@@ -352,7 +355,8 @@ Result<void> Ring::Commit(u64 size) {
     if (id == 0) {
         return Result<void>{};
     }
-    state.buffer->Flush(impl_->last_offset, size); // a no-op on coherent memory
+    // VMA rounds the flush to cache atoms. The allocator above still owns every atom of the full span.
+    if (host_bytes != 0) state.buffer->Flush(impl_->last_offset, host_bytes);
     if (hook) {
         recorder->on_submit.push_back([weak = std::weak_ptr<RingState>(impl_->state), recorder](TimelineValue value) {
             if (std::shared_ptr<RingState> state = weak.lock()) {
