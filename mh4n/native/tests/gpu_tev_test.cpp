@@ -1854,7 +1854,10 @@ struct Sim {
         return rgba;
     }
     u64 Counter(const std::string& name) {
-        for (const mh4n::gpu::Counter& c : gpu->PeekCounters()) {
+        return CounterIn(gpu->PeekCounters(), name);
+    }
+    static u64 CounterIn(const std::vector<mh4n::gpu::Counter>& counters, const std::string& name) {
+        for (const mh4n::gpu::Counter& c : counters) {
             if (c.name == name) return c.value;
         }
         FAIL("no counter " << name);
@@ -1862,11 +1865,7 @@ struct Sim {
     }
     // Provider counters are collected at the frame boundary, not by PeekCounters.
     u64 TakeCounter(const std::string& name) {
-        for (const auto& c : gpu->TakeFrameCounters()) {
-            if (c.name == name) return c.value;
-        }
-        FAIL("no counter " << name);
-        return 0;
+        return CounterIn(gpu->TakeFrameCounters(), name);
     }
 };
 
@@ -2014,10 +2013,14 @@ TEST_CASE("native/force_ubershader_gives_the_same_pixels_and_counts_the_fallback
     std::string why;
     CHECK_MESSAGE(UniformColour(a, {200, 100, 50, 255}, &why), why);
     CHECK(a == b);
-    CHECK(normal.Counter("fallback_draws") == 0);
-    CHECK(uber.Counter("fallback_draws") == 1);
-    CHECK(normal.TakeCounter("pipeline_forced_uber") == 0);
-    CHECK(uber.TakeCounter("pipeline_forced_uber") == 1);
+    const auto normal_counters = normal.gpu->TakeFrameCounters();
+    const auto uber_counters = uber.gpu->TakeFrameCounters();
+    CHECK(Sim::CounterIn(normal_counters, "fallback_draws") == 0);
+    CHECK(Sim::CounterIn(uber_counters, "fallback_draws") == 1);
+    CHECK(Sim::CounterIn(normal_counters, "pipeline_forced_uber") == 0);
+    // The synchronous provider is looked up once by PrepareAccelerated and once
+    // by the composer. Those two answers produce exactly one fallback draw.
+    CHECK(Sim::CounterIn(uber_counters, "pipeline_forced_uber") == 2);
 }
 
 TEST_CASE("native/a_draw_that_needs_a_stubbed_feature_is_counted") {
